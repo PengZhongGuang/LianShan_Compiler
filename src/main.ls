@@ -6074,28 +6074,28 @@ ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label){
         has_require = 1;
     };
 
-    /* ---- 类型（语法 v2：类型必须用括号包住）----
-       定稿写法： [label :] ( [REQUIRE:(expr)] type ) param_name
-       ✅ alpha:(ls_bit64) a
+    /* ---- 类型（语法 v2：必须用括号包住）----
+       爸爸 2026-11-16 定稿： ( [REQUIRE:(expr)] type ) param_name
+       ✅ (ls_bit64) a
        ✅ (REQUIRE:(b != 0) ls_bit64) b
-       为兼容阶段 2 已测形式，括号内是「类型」还是「类型+名字」都接受：
-         ✅ (ls_bit64 a)   ← 阶段 2 形式，名字在括号内
-         ✅ (ls_bit64) a   ← 定稿形式，名字在括号外
-       判据：解析完类型后，若当前 token 还是 IDENT 且在括号内 → 那是名字。 */
-    ls_bit64 has_paren = 0;
-    or (tok_cur_kind(p) == TOK_LPAREN) {
-        has_paren = 1;
+       括号必须有，右括号在名字之前。 */
+    or (tok_cur_kind(p) != TOK_LPAREN) {
+        err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
+                     "新语法参数类型必须用括号包住", 42,
+                     "写法：foo:(ls_bit64)a,(str*:ls_bit64*)b", 42);
+        return 0;
+    };
+    tok_advance(p);      // '('
+
+    /* 括号内可先带 REQUIRE:(expr) */
+    or (tok_cur_kind(p) == TOK_KW_REQUIRE) {
         tok_advance(p);
-        /* 括号内可再带 REQUIRE:(expr) */
-        or (tok_cur_kind(p) == TOK_KW_REQUIRE) {
-            tok_advance(p);
-            tok_expect(p, TOK_COLON, "expected ':' after REQUIRE", 27);
-            tok_expect(p, TOK_LPAREN, "expected '(' after REQUIRE:", 28);
-            req_expr = expr_parse(p);
-            or (req_expr == 0) { return 0; };
-            or (tok_cur_kind(p) == TOK_RPAREN) { tok_advance(p); };
-            has_require = 1;
-        };
+        tok_expect(p, TOK_COLON, "expected ':' after REQUIRE", 27);
+        tok_expect(p, TOK_LPAREN, "expected '(' after REQUIRE:", 28);
+        req_expr = expr_parse(p);
+        or (req_expr == 0) { return 0; };
+        or (tok_cur_kind(p) == TOK_RPAREN) { tok_advance(p); };
+        has_require = 1;
     };
 
     /* ---- 类型 ---- */
@@ -6123,18 +6123,10 @@ ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label){
         return 0;
     };
 
-    /* ---- 参数名（名字可在括号内，也可在括号外）----
-       兼容两种写法：
-         ✅ alpha:(ls_bit64) a   ← 名字在括号外
-         ✅ (ls_bit64 a)         ← 名字在括号内（阶段 2 形式） */
-    ls_bit64 name_in_paren = 0;
-    or (has_paren == 1 && tok_cur_kind(p) == TOK_IDENT && tok_peek_kind(p, 1) == TOK_RPAREN) {
-        name_in_paren = 1;     // 名字在括号内
-    };
-    or (has_paren == 1 && name_in_paren == 0) {
-        tok_expect(p, TOK_RPAREN, "expected ')' after type", 23);
-    };
+    /* ---- ')' ---- */
+    tok_expect(p, TOK_RPAREN, "expected ')' after type", 23);
 
+    /* ---- 参数名 ---- */
     or (tok_cur_kind(p) != TOK_IDENT) {
         err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected parameter name", 23);
         return 0;
@@ -6147,10 +6139,6 @@ ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label){
 
     ls_bit64 pid = ast_new(p, AST_PARAM, pline, pcol);
     ast_set_name(p, pid, pp, pl);
-    /* (ls_bit64 a) 形式：名字后还有 ')' */
-    or (name_in_paren == 1) {
-        tok_expect(p, TOK_RPAREN, "expected ')' after parameter name", 33);
-    };
     ast_set_child1(p, pid, ptype);
     ast_set_child2(p, pid, label_bits);
     or (has_require != 0) { ast_set_child3(p, pid, req_expr); };
@@ -6217,22 +6205,24 @@ ls_bit64 func_parse_decl_v2(Parser *p){
     ast_set_child3(p, fid, ret_type);          // 返回类型
     or (ensure_expr != 0) { ast_set_child4(p, fid, ensure_expr); };
 
-    /* ---- 参数列表 ---- */
-    tok_expect(p, TOK_LPAREN, "expected '('", 10);
+    /* ---- 参数列表（语法 v2：无外层括号，每个参数自带 ()，逗号分隔）----
+       爸爸 2026-11-16 定稿：
+         ls_bit64 loader_parse:(ls_bit64) a,(ls_bit64) b { ... }
+       旧语法保留：ls_bit64 loader_parse(ls_bit64 a, ls_bit64 b) { ... } */
     or (tok_cur_kind(p) == TOK_KW_LS_VOID && tok_peek_kind(p, 1) == TOK_RPAREN) {
         err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
                   "空参数请用 '()'，不要用 '(void)' 或 '(ls_void)'", 57);
         return 0;
     };
 
+    /* 无参：函数名后直接 '{' 或 ';' */
     loop (; ; ; ;) {
-        or (tok_cur_kind(p) == TOK_RPAREN || tok_cur_kind(p) == TOK_EOF) { loopStop; };
+        or (tok_cur_kind(p) == TOK_LBRACE || tok_cur_kind(p) == TOK_SEMI || tok_cur_kind(p) == TOK_EOF) { loopStop; };
         ls_bit64 pid = func_parse_param_v2(p, 0);
         or (pid == 0) { return 0; };
         ast_add_child(p, fid, pid);
         or (tok_cur_kind(p) == TOK_COMMA) { tok_advance(p); };
     }
-    tok_expect(p, TOK_RPAREN, "expected ')'", 10);
 
     /* ---- extern 无体 ---- */
     or (tok_cur_kind(p) == TOK_SEMI) {
