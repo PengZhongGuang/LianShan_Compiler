@@ -6432,7 +6432,7 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
 //                  flags  bit0=有标签  bit1=有 REQUIRE
 // ============================================================
 ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label);
-ls_bit64 func_parse_decl_v2(Parser *p);
+ls_bit64 func_parse_decl_v2(Parser *p, ls_bit64 is_extern, ls_bit64 is_open);
 
 
 // 参数： [label :] ( [REQUIRE:(expr)] type ) name
@@ -6605,7 +6605,7 @@ ls_bit64 ensure_param_name_exists(Parser *p, ls_bit64 fid,
     return 0;
 }
 
-ls_bit64 func_parse_decl_v2(Parser *p){
+ls_bit64 func_parse_decl_v2(Parser *p, ls_bit64 is_extern, ls_bit64 is_open){
     ls_bit64 line = tok_cur_line(p);
     ls_bit64 col = tok_cur_col(p);
 
@@ -6696,7 +6696,10 @@ ls_bit64 func_parse_decl_v2(Parser *p){
         };
         or (tok_cur_kind(p) == TOK_SEMI) {
             tok_advance(p);
-            ast_set_flags(p, fid, AST_FLAG_FUNC_IS_FORWARD);
+            ls_bit64 ef0 = AST_FLAG_FUNC_IS_FORWARD;
+            or (is_extern != 0) { ef0 = ef0 + AST_FLAG_FUNC_IS_EXTERN; };
+            or (is_open != 0)   { ef0 = ef0 + AST_FLAG_FUNC_IS_OPEN; };
+            ast_set_flags(p, fid, ef0);
             return fid;
         };
         or (tok_cur_kind(p) != TOK_LBRACE) {
@@ -6756,7 +6759,10 @@ ls_bit64 func_parse_decl_v2(Parser *p){
     /* ---- extern 无体 ---- */
     or (tok_cur_kind(p) == TOK_SEMI) {
         tok_advance(p);
-        ast_set_flags(p, fid, AST_FLAG_FUNC_IS_FORWARD);
+        ls_bit64 ef = AST_FLAG_FUNC_IS_FORWARD;
+        or (is_extern != 0) { ef = ef + AST_FLAG_FUNC_IS_EXTERN; };
+        or (is_open != 0)   { ef = ef + AST_FLAG_FUNC_IS_OPEN; };
+        ast_set_flags(p, fid, ef);
         return fid;
     };
 
@@ -6837,7 +6843,7 @@ ls_bit64 parse_one_func(Parser *p, ls_bit64 tok_start, ls_bit64 tok_end);
 ls_bit64 parse_one_func(Parser *p, ls_bit64 tok_start, ls_bit64 tok_end){
     ls_bit64 saved_pos = p.tok_pos;
     p.tok_pos = tok_start;
-    ls_bit64 fid = func_parse_decl_v2(p);
+    ls_bit64 fid = func_parse_decl_v2(p, 0, 0);
     or (fid != 0 && p.tok_pos > tok_end) {
         err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
                   "parse_one_func：函数解析越过区间末尾", 45);
@@ -6855,7 +6861,7 @@ ls_bit64 parse_one_func(Parser *p, ls_bit64 tok_start, ls_bit64 tok_end){
 // ============================================================
 ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_bit64 is_open){
     /* 语法 v2 开关：新语法走独立解析路径，旧路径完全不动 */
-    or (g_new_func_syntax == 1) { return func_parse_decl_v2(p); };
+    or (g_new_func_syntax == 1) { return func_parse_decl_v2(p, is_extern, is_open); };
 
     ls_bit64 line = tok_cur_line(p);
     ls_bit64 col = tok_cur_col(p);
