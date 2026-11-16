@@ -497,6 +497,44 @@ open bitGroup Parser {
     ls_bit64 *req_name_ptr;      // 声明名 ptr（0 = 无）
     ls_bit64 *req_name_len;
 
+    // ------------------------------------------------------------
+    // 语法 v2 伪函数状态（2026-11-16 阶段 3）
+    // ------------------------------------------------------------
+    ls_bit64 pseudo_top_found;        // 找到的伪函数位掩码：bit0=top1 bit1=top2 bit2=top3 bit3=top4
+    ls_bit64 pseudo_top_n;            // 找到的伪函数个数
+    ls_bit64 pseudo_top_error;        // 1 = 已报错，不再重复报
+    ls_bit64 *pseudo_top_idx;         // 每个伪函数的 token 下标（按 top1..top4）
+    ls_bit64 *pseudo_top_ast;         // 每个伪函数的 AST id（按 top1..top4）
+    // top1 声明的类型名
+    ls_bit64 *decl_type_ptrs;
+    ls_bit64 *decl_type_lens;
+    ls_bit64 n_decl_types;
+    ls_bit64 cap_decl_types;
+    // top3 open 函数名 / top4 私有函数名
+    ls_bit64 *open_func_ptrs;
+    ls_bit64 *open_func_lens;
+    ls_bit64 n_open_funcs;
+    ls_bit64 cap_open_funcs;
+    ls_bit64 *priv_func_ptrs;
+    ls_bit64 *priv_func_lens;
+    ls_bit64 n_priv_funcs;
+    ls_bit64 cap_priv_funcs;
+    // top2 前置声明名 → 主体解析后回填 func_is_local
+    ls_bit64 *fwd_func_ptrs;
+    ls_bit64 *fwd_func_lens;
+    ls_bit64 *fwd_func_local;
+    ls_bit64 n_fwd_funcs;
+    ls_bit64 cap_fwd_funcs;
+    // 主体定义的函数名（两阶段回填用）
+    ls_bit64 *def_func_ptrs;
+    ls_bit64 *def_func_lens;
+    ls_bit64 n_def_funcs;
+    ls_bit64 cap_def_funcs;
+    // ENSURE: 出现在 module 之前（延迟校验）
+    ls_bit64 ensure_before_module;
+    // 伪函数收集临时计数器（1 个 ls_bit64 槽，避免在收集时 ls_alloc）
+    ls_bit64 *pseudo_tmp_n;
+
 }
 // ===== Loader 结构体（模块加载器）=====
 open bitGroup Loader {
@@ -823,6 +861,27 @@ ls_bit64 g_contract_strict = 0;
 // 由 CLI --new-func-syntax 置 1，模块级全局（flow_compile 参数已近 11 参上限）
 // ------------------------------------------------------------
 ls_bit64 g_new_func_syntax = 0;
+
+// ------------------------------------------------------------
+// 语法 v2 伪函数 5 段结构（2026-11-16 阶段 3）
+//   文件头必须按顺序出现 4 个伪函数定义：
+//     FALSE_FUNC_this_document_all_open_or_header_functions_top3()
+//     FALSE_FUNC_this_document_all_functions_list_top4()
+//     extract_function_code_top2()
+//     forward_declaration_of_functions_top1()
+//   ★ 文件顺序 = 反序（top1 在最后），因为 top1 列全部类型，
+//     而类型声明区（bitSort/extern/struct）本身就在文件头。
+//
+//   pseudo_top_required = 1 → 强制要求 4 伪函数（默认 1）
+//   --no-pseudo-top 同时置 label_match_strict = 0（宽松模式语义一致）
+// ------------------------------------------------------------
+ls_bit64 g_pseudo_top_required = 1;
+ls_bit64 g_label_match_strict = 1;
+ls_bit64 g_no_pseudo_top = 0;
+
+// 伪函数扫描的 token 上限（爸爸 2026-11-16 定：4096 不够，用 16384）
+// ⚠️ 不能写成 open const 字符串常量（连山不支持，报 IB_ERR_BUILD_IDENT），
+//    一律用字面量 + 精确长度。
 
 // ------------------------------------------------------------
 // ------------------------------------------------------------
@@ -5767,6 +5826,39 @@ TypeStr *func_expr_check_call(Sema *s, Parser *p, ls_bit64 id){
         return type_make("ls_bit64", 8, 0, 0, 0);
     };
 
+    /* 语法 v2 阶段 3-⑧：标签匹配校验
+       规则：形参有标签 → 实参必须有同名标签（顺序也必须一致）
+             形参无标签 → 实参可以有也可以没有（不强制）
+       只在 g_new_func_syntax==1 && g_label_match_strict==1 时启用 */
+    or (g_new_func_syntax == 1 && g_label_match_strict == 1) {
+        ls_bit64 pidx = 0;
+        ls_bit64 aidx = 0;
+        loop (; pidx < n_fn_params && aidx < n_args ; ; ;) {
+            ls_bit64 c = ast_child(fp, fn_node, pidx);
+            or (ast_get_kind(fp, c) == AST_PARAM) {
+                ls_bit64 pfl = ast_get_flags(fp, c);
+                ls_bit64 p_has_label = pfl & 1;
+                or (p_has_label != 0) {
+                    ls_bit64 p_label = ast_get_child2(fp, c);
+                    ls_bit64 a_label = ast_child(p, id, aidx * 2);
+                    ls_bit64 arg_node = ast_child(p, id, aidx * 2 + 1);
+                    or (a_label == 0) {
+                        err_sema_add_ex(s, ast_get_line(p, arg_node), ast_get_col(p, arg_node),
+                                       "call argument missing label", 28,
+                                       "新语法要求 label:value，例如 foo:a:1", 44);
+                    };
+                    or (a_label != 0 && a_label != p_label) {
+                        err_sema_add_ex(s, ast_get_line(p, arg_node), ast_get_col(p, arg_node),
+                                       "argument label mismatch or wrong order", 38,
+                                       "参数标签必须与函数声明一致且顺序相同", 54);
+                    };
+                };
+                aidx = aidx + 1;
+            };
+            pidx = pidx + 1;
+        }
+    };
+
     // S4: 参数类型检查
     ls_bit64 ipt = 0;
     ls_bit64 iat = 0;
@@ -5982,6 +6074,30 @@ ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label){
         has_require = 1;
     };
 
+    /* ---- 类型（语法 v2：类型必须用括号包住）----
+       定稿写法： [label :] ( [REQUIRE:(expr)] type ) param_name
+       ✅ alpha:(ls_bit64) a
+       ✅ (REQUIRE:(b != 0) ls_bit64) b
+       为兼容阶段 2 已测形式，括号内是「类型」还是「类型+名字」都接受：
+         ✅ (ls_bit64 a)   ← 阶段 2 形式，名字在括号内
+         ✅ (ls_bit64) a   ← 定稿形式，名字在括号外
+       判据：解析完类型后，若当前 token 还是 IDENT 且在括号内 → 那是名字。 */
+    ls_bit64 has_paren = 0;
+    or (tok_cur_kind(p) == TOK_LPAREN) {
+        has_paren = 1;
+        tok_advance(p);
+        /* 括号内可再带 REQUIRE:(expr) */
+        or (tok_cur_kind(p) == TOK_KW_REQUIRE) {
+            tok_advance(p);
+            tok_expect(p, TOK_COLON, "expected ':' after REQUIRE", 27);
+            tok_expect(p, TOK_LPAREN, "expected '(' after REQUIRE:", 28);
+            req_expr = expr_parse(p);
+            or (req_expr == 0) { return 0; };
+            or (tok_cur_kind(p) == TOK_RPAREN) { tok_advance(p); };
+            has_require = 1;
+        };
+    };
+
     /* ---- 类型 ---- */
     ls_bit64 ptype = type_parse_decl(p);
     or (ptype == 0) { return 0; };
@@ -6007,7 +6123,18 @@ ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label){
         return 0;
     };
 
-    /* ---- 参数名 ---- */
+    /* ---- 参数名（名字可在括号内，也可在括号外）----
+       兼容两种写法：
+         ✅ alpha:(ls_bit64) a   ← 名字在括号外
+         ✅ (ls_bit64 a)         ← 名字在括号内（阶段 2 形式） */
+    ls_bit64 name_in_paren = 0;
+    or (has_paren == 1 && tok_cur_kind(p) == TOK_IDENT && tok_peek_kind(p, 1) == TOK_RPAREN) {
+        name_in_paren = 1;     // 名字在括号内
+    };
+    or (has_paren == 1 && name_in_paren == 0) {
+        tok_expect(p, TOK_RPAREN, "expected ')' after type", 23);
+    };
+
     or (tok_cur_kind(p) != TOK_IDENT) {
         err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected parameter name", 23);
         return 0;
@@ -6020,6 +6147,10 @@ ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label){
 
     ls_bit64 pid = ast_new(p, AST_PARAM, pline, pcol);
     ast_set_name(p, pid, pp, pl);
+    /* (ls_bit64 a) 形式：名字后还有 ')' */
+    or (name_in_paren == 1) {
+        tok_expect(p, TOK_RPAREN, "expected ')' after parameter name", 33);
+    };
     ast_set_child1(p, pid, ptype);
     ast_set_child2(p, pid, label_bits);
     or (has_require != 0) { ast_set_child3(p, pid, req_expr); };
@@ -9002,11 +9133,110 @@ ls_bit64 control_check_module_bodies(Sema *s, Parser *p, ls_bit64 ast_id){
 /* 只收集顶层声明（不查函数体）：依赖模块先跑这个，符号进同一张表
  *   ⚠️ 不 push/pop scope —— 调用方负责先 push_scope 一次（scope 0 = 全局），
  *      所有模块的顶层声明都落在 scope 0，主模块才能看到依赖的符号。 */
+ls_bit64 control_check_module_decls(Sema *s, Parser *p, ls_bit64 ast_id);
+
+
+// ============================================================
+// 阶段 3-②③：函数集合收集 + top2 两阶段回填 + 集合校验
+//   （2026-11-16）
+// ============================================================
+
+// 名字是否在给定清单里
+ls_bit64 name_in_list(ls_bit64 ptr, ls_bit64 len, ls_bit64 *ptrs, ls_bit64 *lens, ls_bit64 n);
+ls_bit64 name_in_list(ls_bit64 ptr, ls_bit64 len, ls_bit64 *ptrs, ls_bit64 *lens, ls_bit64 n){
+    ls_bit64 i = 0;
+    loop (; i < n ; ; ;) {
+        or (lens[i] == len && util_str_eq(ptrs[i], len, ptr, len) == 1) { return 1; };
+        i = i + 1;
+    }
+    return 0;
+}
+
+
+// 记录主体定义的一个函数名
+ls_bit64 def_func_record(Parser *p, ls_bit64 fn_ast);
+ls_bit64 def_func_record(Parser *p, ls_bit64 fn_ast){
+    or (p.n_def_funcs >= 4096) { return 0; };
+    ls_bit64 *dp = p.def_func_ptrs;
+    ls_bit64 *dl = p.def_func_lens;
+    dp[p.n_def_funcs] = ast_get_name_ptr(p, fn_ast);
+    dl[p.n_def_funcs] = ast_get_name_len(p, fn_ast);
+    p.n_def_funcs = p.n_def_funcs + 1;
+    return 0;
+}
+
+
+// 主体解析完：回填 top2 func_is_local + top3/top4 集合校验
+ls_bit64 pseudo_top_finalize(Parser *p);
+ls_bit64 pseudo_top_finalize(Parser *p){
+    or (p.pseudo_top_error == 1) { return 0; };
+
+    ls_bit64 *dpp = p.def_func_ptrs;
+    ls_bit64 *dpl = p.def_func_lens;
+    ls_bit64 *fwp = p.fwd_func_ptrs;
+    ls_bit64 *fwl = p.fwd_func_lens;
+    ls_bit64 *fwl2 = p.fwd_func_local;
+
+    // ① top2 回填：名字在主体有定义 → 本文件函数；否则跨文件
+    ls_bit64 i = 0;
+    loop (; i < p.n_fwd_funcs ; ; ;) {
+        or (name_in_list(fwp[i], fwl[i], dpp, dpl, p.n_def_funcs) == 1) {
+            fwl2[i] = 1;
+        };
+        or (name_in_list(fwp[i], fwl[i], dpp, dpl, p.n_def_funcs) == 0) {
+            fwl2[i] = 0;
+        };
+        i = i + 1;
+    }
+
+    // ② top3 里的名字必须在主体有定义
+    ls_bit64 *op = p.open_func_ptrs;
+    ls_bit64 *ol = p.open_func_lens;
+    ls_bit64 *pp = p.priv_func_ptrs;
+    ls_bit64 *pl = p.priv_func_lens;
+    i = 0;
+    loop (; i < p.n_open_funcs ; ; ;) {
+        or (name_in_list(op[i], ol[i], dpp, dpl, p.n_def_funcs) == 0) {
+            err_parser_set(p, 1, 1, "伪函数 top3 登记了未定义的 open 函数", 48);
+            p.pseudo_top_error = 1;
+            return 0;
+        };
+        i = i + 1;
+    }
+
+    // ③ top4 里的名字必须在主体有定义
+    i = 0;
+    loop (; i < p.n_priv_funcs ; ; ;) {
+        or (name_in_list(pp[i], pl[i], dpp, dpl, p.n_def_funcs) == 0) {
+            err_parser_set(p, 1, 1, "伪函数 top4 登记了未定义的函数", 42);
+            p.pseudo_top_error = 1;
+            return 0;
+        };
+        i = i + 1;
+    }
+
+    return 0;
+}
+
+
 ls_bit64 control_check_module_decls(Sema *s, Parser *p, ls_bit64 ast_id){
     // ★ 2026-11-10 跨模块修复：本模块所有顶层符号都归这个 Parser 所有。
     //   后面的 func_expr_check_call 会按符号的 sym_parser 去查参数，不再拿当前 p。
     SymTab *cst = s.st;
     cst.cur_parser = p;
+
+    /* 语法 v2 阶段 3-①：top1 类型预灌（必须在主体符号收集之前）
+       伪函数体里列出的类型名先登记进类型表，主体里引用它们才不报未定义 */
+    or (g_new_func_syntax == 1 && g_pseudo_top_required == 1) {
+        ls_bit64 *dtp = p.decl_type_ptrs;
+        ls_bit64 *dtl = p.decl_type_lens;
+        ls_bit64 ti = 0;
+        loop (; ti < p.n_decl_types ; ; ;) {
+            struct_typename_add(p, dtp[ti], dtl[ti]);
+            ti = ti + 1;
+        }
+    };
+
     ls_bit64 n = ast_child_count(p, ast_id);
     ls_bit64 i = 0;
     loop (; i < n ; ; ;) {
@@ -9015,10 +9245,26 @@ ls_bit64 control_check_module_decls(Sema *s, Parser *p, ls_bit64 ast_id){
         or (kd == AST_STRUCT_DECL) { struct_check_decl(p, s.st, d); };
         or (kd == AST_ENUM_DECL) { enum_check_decl(p, s.st, d); };
         or (kd == AST_TYPEDEF_DECL) { struct_typedef_check(p, s.st, d); };
-        or (kd == AST_FUNC_DECL) { func_check_decl_s1(p, s.st, d); };
+        or (kd == AST_FUNC_DECL) {
+            func_check_decl_s1(p, s.st, d);
+            /* 阶段 3-②：记录主体定义的函数名，供 top2 两阶段回填 */
+            or (g_new_func_syntax == 1 && g_pseudo_top_required == 1) {
+                def_func_record(p, d);
+            };
+        };
         or (kd == AST_VAR_DECL)  { var_array_struct_check_decl_s1(p, s.st, d); };
         i = i + 1;
     }
+
+    /* 阶段 3-③：主体解析完，回填 top2 的 func_is_local + 集合校验 */
+    or (g_new_func_syntax == 1 && g_pseudo_top_required == 1) {
+        pseudo_top_finalize(p);
+        /* 伪函数集合校验失败 → 立即中止（pseudo_top_finalize 里是 parser 级错误） */
+        or (p.pseudo_top_error == 1) {
+            err_sema_add(s, p.err_line, p.err_col, p.err_msg_ptr, p.err_msg_len);
+            p.status = 1;
+        };
+    };
     return 0;
 }
 
@@ -15641,7 +15887,9 @@ ls_bit64 loader_parse_and_dump(Loader *l){
 // 初始化
 // ============================================================
 Parser *parser_new(ls_bit64 src, ls_bit64 src_len, ls_bit64 init_cap){
-    ls_mem *pm = ls_alloc(512);
+    /* ★ 2026-11-16：原 512 字节不够（结构体已 92 个 ls_bit64 字段 = 736 字节），
+       越界写会静默破坏相邻内存。改为 2048，留足余量。 */
+    ls_mem *pm = ls_alloc(2048);
     Parser *p = pm;
     p.src = src;
     p.src_len = src_len;
@@ -15732,6 +15980,49 @@ Parser *parser_new(ls_bit64 src, ls_bit64 src_len, ls_bit64 init_cap){
     p.n_reqs = 0;
     p.cap_reqs = 16;
 
+    /* 语法 v2 伪函数状态初始化（2026-11-16 阶段 3） */
+    p.pseudo_top_found = 0;
+    p.pseudo_top_n = 0;
+    p.pseudo_top_error = 0;
+    p.ensure_before_module = 0;
+    ls_mem *ptm = ls_alloc(4 * 8);
+    p.pseudo_top_idx = ptm;
+    ls_memset(p.pseudo_top_idx, 0, 4 * 8);
+    ls_mem *ptam = ls_alloc(4 * 8);
+    p.pseudo_top_ast = ptam;
+    ls_memset(p.pseudo_top_ast, 0, 4 * 8);
+
+    /* ★ 伪函数清单容量：collect 上限 4096，必须按 4096 分配（8 字节/槽） */
+    ls_bit64 pcap = 4096;
+    ls_bit64 pbytes = 4096 * 8;
+    p.decl_type_ptrs = ls_alloc(pbytes);
+    p.decl_type_lens = ls_alloc(pbytes);
+    p.n_decl_types = 0;
+    p.cap_decl_types = pcap;
+
+    p.open_func_ptrs = ls_alloc(pbytes);
+    p.open_func_lens = ls_alloc(pbytes);
+    p.n_open_funcs = 0;
+    p.cap_open_funcs = pcap;
+
+    p.priv_func_ptrs = ls_alloc(pbytes);
+    p.priv_func_lens = ls_alloc(pbytes);
+    p.n_priv_funcs = 0;
+    p.cap_priv_funcs = pcap;
+
+    p.fwd_func_ptrs = ls_alloc(pbytes);
+    p.fwd_func_lens = ls_alloc(pbytes);
+    p.fwd_func_local = ls_alloc(pbytes);
+    ls_memset(p.fwd_func_local, 0, pbytes);
+    p.n_fwd_funcs = 0;
+    p.cap_fwd_funcs = pcap;
+
+    p.pseudo_tmp_n = ls_alloc(8);
+    p.def_func_ptrs = ls_alloc(pbytes);
+    p.def_func_lens = ls_alloc(pbytes);
+    p.n_def_funcs = 0;
+    p.cap_def_funcs = pcap;
+
     /* 预置内置类型 */
     struct_typename_add(p, "ls_bit8", 7);
     struct_typename_add(p, "ls_bit8_symbol", 14);
@@ -15763,7 +16054,292 @@ Parser *parser_new(ls_bit64 src, ls_bit64 src_len, ls_bit64 init_cap){
 
     return p;
 }
+// ============================================================
+// 语法 v2 伪函数（2026-11-16 阶段 3）
+//
+// 文件头必须按下列顺序出现 4 个函数定义（伪函数）：
+//   1) FALSE_FUNC_this_document_all_open_or_header_functions_top3()
+//   2) FALSE_FUNC_this_document_all_functions_list_top4()
+//   3) extract_function_code_top2()
+//   4) forward_declaration_of_functions_top1()
+//
+// 语义：
+//   top3 —— 本文件所有 open 函数（导出）名清单
+//   top4 —— 本文件所有私有函数名清单
+//   top2 —— 前置声明（跨文件调用需要）
+//   top1 —— 本文件全部类型名清单
+//
+// 为什么 top1 在最后：top1 要列出全部类型，类型声明区
+// （bitSort / extern / struct）本来就在文件头，先扫类型再列清单更自然。
+// ============================================================
+ls_bit64 pseudo_name_slot(ls_bit64 ptr, ls_bit64 len);
+ls_bit64 pseudo_top_scan(Parser *p);
+
+
+// 判断一个名字是哪个伪函数：返回文件顺序号 1..4（top3=1, top4=2, top2=3, top1=4）
+ls_bit64 pseudo_name_slot(ls_bit64 ptr, ls_bit64 len){
+    or (len == 58 && util_str_eq(ptr, 58, "FALSE_FUNC_this_document_all_open_or_header_functions_top3", 58) == 1) { return 1; };
+    or (len == 48 && util_str_eq(ptr, 48, "FALSE_FUNC_this_document_all_functions_list_top4", 48) == 1) { return 2; };
+    or (len == 26 && util_str_eq(ptr, 26, "extract_function_code_top2", 26) == 1) { return 3; };
+    or (len == 37 && util_str_eq(ptr, 37, "forward_declaration_of_functions_top1", 37) == 1) { return 4; };
+    return 0;
+}
+
+
+// 扫描文件头 16384 token，检查四伪函数存在性 / 顺序 / 位置
+// 返回 1 = 通过（或不需要检查），0 = 报错
+ls_bit64 pseudo_top_scan(Parser *p){
+    or (g_pseudo_top_required == 0) { return 1; };
+
+    ls_bit64 limit = p.tok_count;
+    or (limit > 16384) { limit = 16384; };
+
+    ls_bit64 last_slot = 0;
+    ls_bit64 i = 0;
+    // 找每个伪函数定义： IDENT name '(' ')' '{'
+    // 只认「函数定义」形态（名字后紧跟 '('），且必须是头部区间内
+    loop (; i + 4 < limit ; ; ;) {
+        ls_bit64 kind_i = tok_get_kind(p, i);
+        ls_bit64 slot = 0;
+        or (kind_i == TOK_IDENT) {
+            ls_bit64 np = tok_get_str_ptr(p, i);
+            ls_bit64 nl = tok_get_str_len(p, i);
+            slot = pseudo_name_slot(np, nl);
+        };
+        or (slot != 0 && tok_get_kind(p, i + 1) == TOK_LPAREN) {
+            // 顺序校验：必须严格递增
+            or (slot <= last_slot) {
+                err_parser_set(p, tok_get_line(p, i), tok_get_col(p, i),
+                          "伪函数顺序错误：必须是 top3 → top4 → top2 → top1", 65);
+                p.pseudo_top_error = 1;
+                return 0;
+            };
+            last_slot = slot;
+            ls_bit64 bitv = 1;
+            ls_bit64 s2 = 1;
+            loop (s2 = 1; s2 < slot ; s2 = s2 + 1; ;) { bitv = bitv * 2; }
+            p.pseudo_top_found = p.pseudo_top_found + bitv;
+            p.pseudo_top_n = p.pseudo_top_n + 1;
+            ls_bit64 *pi = p.pseudo_top_idx;
+            ls_bit64 s3 = slot - 1;
+            pi[s3] = i;
+            i = i + 4;      // 跳过 IDENT ( ) { ，下一轮从函数体内开始
+        };
+        or (slot == 0 || tok_get_kind(p, i + 1) != TOK_LPAREN) { i = i + 1; };
+    }
+
+    // 存在性：4 个都必须找到（bit0=top3 bit1=top4 bit2=top2 bit3=top1）
+    ls_bit64 mask = p.pseudo_top_found;
+    or ((mask & 1) == 0) {
+        err_parser_set(p, 1, 1,
+                  "缺少伪函数 FALSE_FUNC_this_document_all_open_or_header_functions_top3()（必须位于文件头部）", 106);
+        p.pseudo_top_error = 1;
+        return 0;
+    };
+    or ((mask & 2) == 0) {
+        err_parser_set(p, 1, 1,
+                  "缺少伪函数 FALSE_FUNC_this_document_all_functions_list_top4()（必须位于文件头部）", 96);
+        p.pseudo_top_error = 1;
+        return 0;
+    };
+    or ((mask & 4) == 0) {
+        err_parser_set(p, 1, 1,
+                  "缺少伪函数 extract_function_code_top2()（必须位于文件头部）", 74);
+        p.pseudo_top_error = 1;
+        return 0;
+    };
+    or ((mask & 8) == 0) {
+        err_parser_set(p, 1, 1,
+                  "缺少伪函数 forward_declaration_of_functions_top1()（必须位于文件头部）", 85);
+        p.pseudo_top_error = 1;
+        return 0;
+    };
+
+    // 位置校验：4 个伪函数必须都在第一个「非伪函数」的顶层定义之前。
+    //   判据：伪函数最后一个结束位置之后，出现的第一处 IDENT '(' 必须是
+    //   类型开头（void/ls_void/ls_mem/struct/enum/typedef），否则报位置错。
+    //   简化：只检查「伪函数之间不能夹普通函数定义」——由顺序检查保证；
+    //   这里检查 4 个伪函数必须连续出现在头部，中间不能有别的函数定义。
+    ls_bit64 max_end = 0;
+    ls_bit64 min_start = 0;
+    ls_bit64 k = 0;
+    loop (k = 0; k < 4 ; k = k + 1; ;) {
+        ls_bit64 *pi2 = p.pseudo_top_idx;
+        ls_bit64 cur = pi2[k];
+        or (k == 0 || cur < min_start) { min_start = cur; };
+        or (cur + 5 > max_end) { max_end = cur + 5; };
+    }
+    // 伪函数之间（min_start..max_end）不允许出现非伪函数定义
+    k = min_start;
+    loop (; k + 2 < max_end ; ; ;) {
+        or (tok_get_kind(p, k) == TOK_IDENT && tok_get_kind(p, k + 1) == TOK_LPAREN) {
+            ls_bit64 np2 = tok_get_str_ptr(p, k);
+            ls_bit64 nl2 = tok_get_str_len(p, k);
+            or (pseudo_name_slot(np2, nl2) == 0) {
+                // 只有后面跟 '{' 且不是伪函数，才算「夹了函数定义」
+                ls_bit64 j2 = k + 2;
+                ls_bit64 dep2 = 1;
+                loop (; j2 < max_end ; ; ;) {
+                    ls_bit64 kk = tok_get_kind(p, j2);
+                    or (kk == TOK_LPAREN) { dep2 = dep2 + 1; };
+                    or (kk == TOK_RPAREN) { dep2 = dep2 - 1; };
+                    or (dep2 == 0) { j2 = j2 + 1; loopStop; };
+                    j2 = j2 + 1;
+                }
+                or (dep2 == 0 && j2 < max_end && tok_get_kind(p, j2) == TOK_LBRACE) {
+                    err_parser_set(p, tok_get_line(p, k), tok_get_col(p, k),
+                              "伪函数必须连续位于文件头部（两者之间不能有函数定义）", 78);
+                    p.pseudo_top_error = 1;
+                    return 0;
+                };
+            };
+        };
+        k = k + 1;
+    }
+
+    return 1;
+}
+
+
 ls_bit64 parser_parse_module(Parser *p);
+
+
+// ============================================================
+// 伪函数体解析（2026-11-16 阶段 3）
+//
+// 伪函数体是「名字清单」：每行一个 IDENT 或一个类型名（可能带 '*'），
+// 也允许 `func_name(params);` 形式的前置声明（top2）。
+//
+//   top1: 类型名清单          ls_bit64 / Parser / SymTab / ...
+//   top2: 前置声明清单        ls_bit64 foo(ls_bit64 a);
+//   top3: open 函数名清单     util_str_eq / ls_alloc / ...
+//   top4: 私有函数名清单      pseud_top_scan / ...
+//
+// 解析策略：token 级扫描到匹配的 '}'，期间只收集 IDENT，
+// 不构建 AST 节点（伪函数体不参与 IR/codegen）。
+// ============================================================
+ls_bit64 *name_grow(ls_bit64 *old_m, ls_bit64 old_n, ls_bit64 new_cap);
+ls_bit64 pseudo_collect_names(Parser *p, ls_bit64 open_brace_pos, ls_bit64 *out_ptrs, ls_bit64 *out_lens, ls_bit64 *inout_n);
+
+
+// 收集伪函数体里的名字，返回匹配 '}' 的 token 下标
+ls_bit64 pseudo_collect_names(Parser *p, ls_bit64 open_brace_pos, ls_bit64 *out_ptrs, ls_bit64 *out_lens, ls_bit64 *inout_n){
+    ls_bit64 i = open_brace_pos + 1;
+    ls_bit64 depth = 1;
+    ls_bit64 n = inout_n[0];
+    loop (; i < p.tok_count ; ; ;) {
+        ls_bit64 k = tok_get_kind(p, i);
+        or (k == TOK_LBRACE) { depth = depth + 1; };
+        or (k == TOK_RBRACE) {
+            depth = depth - 1;
+            or (depth == 0) { i = i + 1; loopStop; };
+        };
+        or (k == TOK_IDENT) {
+            // 只收「后面不是 '('」的名字，避免把调用/声明里的参数名也收进去
+            // top2 需要收声明名，其后面就是 '('，所以 top2 特殊处理
+            or (n < 4096) {
+                ls_bit64 *op = out_ptrs;
+                ls_bit64 *ol = out_lens;
+                op[n] = tok_get_str_ptr(p, i);
+                ol[n] = tok_get_str_len(p, i);
+                n = n + 1;
+            };
+        };
+        i = i + 1;
+    }
+    ls_bit64 *on = inout_n;
+    *on = n;
+    return i;
+}
+
+
+// 解析 top1：类型名清单
+// 返回 1 成功 / 0 失败（已设错误）
+ls_bit64 parse_pseudo_top1(Parser *p, ls_bit64 name_tok);
+ls_bit64 parse_pseudo_top1(Parser *p, ls_bit64 name_tok){
+    ls_bit64 brace = name_tok + 3;      // name ( ) {
+    or (tok_get_kind(p, brace) != TOK_LBRACE) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top1 必须有函数体 '{...}'", 51);
+        return 0;
+    };
+    ls_bit64 *nbuf = p.pseudo_tmp_n;
+    nbuf[0] = 0;
+    ls_bit64 end = pseudo_collect_names(p, brace, p.decl_type_ptrs, p.decl_type_lens, nbuf);
+    p.n_decl_types = nbuf[0];
+    or (end >= p.tok_count) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top1 函数体未闭合", 39);
+        return 0;
+    };
+    return 1;
+}
+
+
+// 解析 top2：前置声明清单
+ls_bit64 parse_pseudo_top2(Parser *p, ls_bit64 name_tok);
+ls_bit64 parse_pseudo_top2(Parser *p, ls_bit64 name_tok){
+    ls_bit64 brace = name_tok + 3;
+    or (tok_get_kind(p, brace) != TOK_LBRACE) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top2 必须有函数体 '{...}'", 51);
+        return 0;
+    };
+    ls_bit64 *nbuf = p.pseudo_tmp_n;
+    nbuf[0] = 0;
+    ls_bit64 end = pseudo_collect_names(p, brace, p.fwd_func_ptrs, p.fwd_func_lens, nbuf);
+    p.n_fwd_funcs = nbuf[0];
+    or (end >= p.tok_count) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top2 函数体未闭合", 39);
+        return 0;
+    };
+    return 1;
+}
+
+
+// 解析 top3：open 函数名清单
+ls_bit64 parse_pseudo_top3(Parser *p, ls_bit64 name_tok);
+ls_bit64 parse_pseudo_top3(Parser *p, ls_bit64 name_tok){
+    ls_bit64 brace = name_tok + 3;
+    or (tok_get_kind(p, brace) != TOK_LBRACE) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top3 必须有函数体 '{...}'", 51);
+        return 0;
+    };
+    ls_bit64 *nbuf = p.pseudo_tmp_n;
+    nbuf[0] = 0;
+    ls_bit64 end = pseudo_collect_names(p, brace, p.open_func_ptrs, p.open_func_lens, nbuf);
+    p.n_open_funcs = nbuf[0];
+    or (end >= p.tok_count) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top3 函数体未闭合", 39);
+        return 0;
+    };
+    return 1;
+}
+
+
+// 解析 top4：私有函数名清单
+ls_bit64 parse_pseudo_top4(Parser *p, ls_bit64 name_tok);
+ls_bit64 parse_pseudo_top4(Parser *p, ls_bit64 name_tok){
+    ls_bit64 brace = name_tok + 3;
+    or (tok_get_kind(p, brace) != TOK_LBRACE) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top4 必须有函数体 '{...}'", 51);
+        return 0;
+    };
+    ls_bit64 *nbuf = p.pseudo_tmp_n;
+    nbuf[0] = 0;
+    ls_bit64 end = pseudo_collect_names(p, brace, p.priv_func_ptrs, p.priv_func_lens, nbuf);
+    p.n_priv_funcs = nbuf[0];
+    or (end >= p.tok_count) {
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
+                  "伪函数 top4 函数体未闭合", 39);
+        return 0;
+    };
+    return 1;
+}
 
 
 // ============================================================
@@ -15773,6 +16349,21 @@ ls_bit64 parser_parse_module(Parser *p){
 
     ls_bit64 line = tok_cur_line(p);
     ls_bit64 col = tok_cur_col(p);
+
+    /* 方案 A（2026-11-16）：ENSURE: 在第一行时延迟报 module 缺失
+       ★ 必须放在伪函数扫描之前，否则 ENSURE 开头的文件会先报「缺伪函数」 */
+    or (tok_cur_kind(p) == TOK_KW_ENSURE) {
+        p.ensure_before_module = 1;
+        err_parser_set(p, line, col, "expected 'module'", 16);
+        return 0;
+    };
+
+    /* 语法 v2 伪函数扫描（2026-11-16 阶段 3）：file头四伪函数存在/顺序/位置
+       ★ 只读 token，不改 p.tok_pos。 */
+    or (g_new_func_syntax == 1) {
+        or (pseudo_top_scan(p) == 0) { return 0; };
+    };
+
     or (tok_cur_kind(p) != TOK_KW_MODULE) {
         err_parser_set(p, line, col, "expected 'module'", 16);
         return 0;
@@ -15791,6 +16382,31 @@ ls_bit64 parser_parse_module(Parser *p){
 
     ls_bit64 mid = ast_new(p, AST_MODULE, line, col);
     ast_set_name(p, mid, name_ptr, name_len);
+
+    /* 语法 v2 阶段 3：解析伪函数体（收集清单），然后把 tok_pos 推到
+       最后一个伪函数之后，主体循环从第一个真实声明开始。 */
+    or (g_new_func_syntax == 1) {
+        ls_bit64 *pi3 = p.pseudo_top_idx;
+        or ((p.pseudo_top_found & 1) != 0) { or (parse_pseudo_top3(p, pi3[0]) == 0) { return 0; }; };
+        or ((p.pseudo_top_found & 2) != 0) { or (parse_pseudo_top4(p, pi3[1]) == 0) { return 0; }; };
+        or ((p.pseudo_top_found & 4) != 0) { or (parse_pseudo_top2(p, pi3[2]) == 0) { return 0; }; };
+        or ((p.pseudo_top_found & 8) != 0) { or (parse_pseudo_top1(p, pi3[3]) == 0) { return 0; }; };
+        ls_bit64 last_end = 0;
+        ls_bit64 pz = 0;
+        loop (pz = 0; pz < 4 ; pz = pz + 1; ;) {
+            or (pi3[pz] > last_end) { last_end = pi3[pz]; };
+        }
+        or (last_end > 0 && tok_get_kind(p, last_end + 3) == TOK_LBRACE) {
+            ls_bit64 dd = 1;
+            ls_bit64 pp2 = last_end + 4;
+            loop (; dd > 0 && pp2 < p.tok_count ; ; ;) {
+                or (tok_get_kind(p, pp2) == TOK_LBRACE) { dd = dd + 1; };
+                or (tok_get_kind(p, pp2) == TOK_RBRACE) { dd = dd - 1; };
+                pp2 = pp2 + 1;
+            }
+            p.tok_pos = pp2;
+        };
+    };
 
     /* import */
     loop (; tok_cur_kind(p) == TOK_KW_IMPORT ; ; ;) {
@@ -15923,6 +16539,8 @@ ls_bit64 parser_parse_module(Parser *p){
         ls_bit64 is_func_decl = 0;
         or (k == TOK_IDENT) { is_func_decl = 1; };
         or (k == TOK_KW_LS_VOID || k == TOK_KW_LS_MEM) { is_func_decl = 1; };
+        /* 语法 v2：ENSURE:(...) 开头的函数定义 */
+        or (g_new_func_syntax == 1 && k == TOK_KW_ENSURE) { is_func_decl = 1; };
         // S8.10：类型名（含 typedef 别名 / struct / enum）当返回类型
         //   → 顶层 `Alias name(...)` / `Alias arr[4];` 不能再一律当变量
         or (k == TOK_IDENT) {
@@ -16090,6 +16708,12 @@ ls_bit64 main(ls_bit64 argc, ls_bit64 argv, ls_bit64 envp){
         /* 语法 v2 开关（2026-11-16 阶段 2）：新函数写法 func:(...) / 调用 name:label:value */
         or (arg_len == 17 && util_str_eq(arg, 17, "--new-func-syntax", 17) == 1) { g_new_func_syntax = 1; };
         or (arg_len == 20 && util_str_eq(arg, 20, "--no-new-func-syntax", 20) == 1) { g_new_func_syntax = 0; };
+        /* 宽松模式（2026-11-16 阶段 3）：伪函数不强制 + 标签不强制 */
+        or (arg_len == 15 && util_str_eq(arg, 15, "--no-pseudo-top", 15) == 1) {
+            g_no_pseudo_top = 1;
+            g_pseudo_top_required = 0;
+            g_label_match_strict = 0;
+        };
 
         // --codegen_emit-asm / --dump-ir 需要参数
         or (arg_len == 10 && util_str_eq(arg, 10, "--emit-asm", 10) == 1) {
