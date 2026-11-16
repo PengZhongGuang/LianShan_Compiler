@@ -5866,15 +5866,16 @@ ls_bit64 s4_call_require(IrBuilder *ib, ls_bit64 fn_node, ls_bit64 ast_id,
                 };
                 key = kb;
             };
-            ls_bit64 hit = 0 - 1;
+            ls_bit64 hit = 0;
+            ls_bit64 hit_found = 0;
             ls_bit64 j = 0;
             or (key != 0) {
                 loop (; j < n_args ; ; ;) {
-                    or (pl[j] == key) { hit = j; loopStop; };
+                    or (pl[j] == key) { hit = j; hit_found = 1; loopStop; };
                     j = j + 1;
                 }
             };
-            or (hit < 0) { return 0; };
+            or (hit_found == 0) { return 0; };
             ord[i] = hit;
             fl[i] = flt[hit];
             i = i + 1;
