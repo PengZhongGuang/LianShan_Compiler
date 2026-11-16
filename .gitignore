@@ -1,0 +1,6 @@
+a.out
+a.o
+a.s
+build/
+*.o
+tmp/
