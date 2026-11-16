@@ -6191,31 +6191,71 @@ ls_bit64 func_parse_decl_v2(Parser *p){
     ls_bit64 name_len = tok_cur_str_len(p);
     tok_advance(p);
 
-    /* ---- ':' 而非 '(' ---- */
+    /* ---- ':' 而非 '(' ---- 
+       爸爸 2026-11-16 定稿：
+         有参数 → foo:(ls_bit64)a,(ls_bit64)b { }
+         空参数 → foo() { }        ← 不加冒号，直接 ()
+       所以函数名后见到 '(' 只有一种合法情况：立即是 ')' */
+    ls_bit64 no_param = 0;
     or (tok_cur_kind(p) == TOK_LPAREN) {
-        err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
-                     "新语法函数名后必须用 ':'，不是 '('", 39,
-                     "写法：ls_bit64 foo:(ls_bit64)a,str:(ls_bit64*)b", 50);
-        return 0;
+        or (tok_peek_kind(p, 1) == TOK_RPAREN) {
+            /* 空参数 foo() */
+            tok_advance(p);      // '('
+            tok_advance(p);      // ')'
+            no_param = 1;
+        };
+        or (no_param == 0) {
+            err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
+                         "新语法有参数时函数名后必须用 ':'", 46,
+                         "写法：ls_bit64 foo:(ls_bit64)a,str:(ls_bit64*)b", 50);
+            return 0;
+        };
     };
-    tok_expect(p, TOK_COLON, "expected ':' after function name", 31);
 
     ls_bit64 fid = ast_new(p, AST_FUNC_DECL, line, col);
     ast_set_name(p, fid, name_ptr, name_len);
     ast_set_child3(p, fid, ret_type);          // 返回类型
     or (ensure_expr != 0) { ast_set_child4(p, fid, ensure_expr); };
 
+    or (no_param == 0) {
+        tok_expect(p, TOK_COLON, "expected ':' after function name", 31);
+    };
+
     /* ---- 参数列表（语法 v2：无外层括号，每个参数自带 ()，逗号分隔）----
        爸爸 2026-11-16 定稿：
          ls_bit64 loader_parse:(ls_bit64) a,(ls_bit64) b { ... }
-       旧语法保留：ls_bit64 loader_parse(ls_bit64 a, ls_bit64 b) { ... } */
+       空参数走 foo() 分支，不进这里。 */
+    or (no_param == 1) {
+        /* 空参数：已经消费了 ()，直接进函数体 */
+        or (tok_cur_kind(p) == TOK_SEMI) {
+            tok_advance(p);
+            ast_set_flags(p, fid, AST_FLAG_FUNC_IS_FORWARD);
+            return fid;
+        };
+        or (tok_cur_kind(p) != TOK_LBRACE) {
+            err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected '{' or ';'", 18);
+            return 0;
+        };
+        ls_bit64 body0 = control_parse_block(p);
+        or (body0 == 0) { return 0; };
+        ast_set_child2(p, fid, body0);
+        return fid;
+    };
+
     or (tok_cur_kind(p) == TOK_KW_LS_VOID && tok_peek_kind(p, 1) == TOK_RPAREN) {
         err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
                   "空参数请用 '()'，不要用 '(void)' 或 '(ls_void)'", 57);
         return 0;
     };
 
-    /* 无参：函数名后直接 '{' 或 ';' */
+    /* 无参不允许写成 foo: { }，必须写 foo() */
+    or (tok_cur_kind(p) == TOK_LBRACE || tok_cur_kind(p) == TOK_SEMI) {
+        err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
+                     "空参数函数请写 foo()，不要写 foo:", 44,
+                     "有参数才用 ':'，例如 foo:(ls_bit64)a", 44);
+        return 0;
+    };
+
     loop (; ; ; ;) {
         or (tok_cur_kind(p) == TOK_LBRACE || tok_cur_kind(p) == TOK_SEMI || tok_cur_kind(p) == TOK_EOF) { loopStop; };
         ls_bit64 pid = func_parse_param_v2(p, 0);
