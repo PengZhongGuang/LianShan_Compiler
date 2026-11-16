@@ -864,13 +864,13 @@ ls_bit64 g_new_func_syntax = 0;
 
 // ------------------------------------------------------------
 // 语法 v2 伪函数 5 段结构（2026-11-16 阶段 3）
-//   文件头必须按顺序出现 4 个伪函数定义：
-//     FALSE_FUNC_this_document_all_open_or_header_functions_top3()
-//     FALSE_FUNC_this_document_all_functions_list_top4()
-//     extract_function_code_top2()
-//     forward_declaration_of_functions_top1()
-//   ★ 文件顺序 = 反序（top1 在最后），因为 top1 列全部类型，
-//     而类型声明区（bitSort/extern/struct）本身就在文件头。
+//   文件头必须按顺序出现 4 个伪函数定义（爸爸 2026-11-16 定稿）：
+//     FALSE_FUNC_this_document_all_data_types_top1()
+//     FALSE_FUNC_this_document_front_statement_functions_top2()
+//     FALSE_FUNC_this_document_open_or_header_functions_list_top3()
+//     FALSE_FUNC_this_document_remaining_functions_list_top4()
+//   ★ 顺序 = top1 → top2 → top3 → top4（编号与位置一致）
+//   ★ 长度按 ASCII 实测：44 / 55 / 59 / 54
 //
 //   pseudo_top_required = 1 → 强制要求 4 伪函数（默认 1）
 //   --no-pseudo-top 同时置 label_match_strict = 0（宽松模式语义一致）
@@ -16088,16 +16088,20 @@ Parser *parser_new(ls_bit64 src, ls_bit64 src_len, ls_bit64 init_cap){
 // 语法 v2 伪函数（2026-11-16 阶段 3）
 //
 // 文件头必须按下列顺序出现 4 个函数定义（伪函数）：
-//   1) FALSE_FUNC_this_document_all_open_or_header_functions_top3()
-//   2) FALSE_FUNC_this_document_all_functions_list_top4()
-//   3) extract_function_code_top2()
-//   4) forward_declaration_of_functions_top1()
+//   1) FALSE_FUNC_this_document_all_data_types_top1()
+//   2) FALSE_FUNC_this_document_front_statement_functions_top2()
+//   3) FALSE_FUNC_this_document_open_or_header_functions_list_top3()
+//   4) FALSE_FUNC_this_document_remaining_functions_list_top4()
+//
+// ★ 2026-11-16 爸爸定稿：顺序改为 top1 → top2 → top3 → top4
+//   （原实现是 top3 → top4 → top2 → top1，已废弃）
+//   长度按 ASCII 实测：44 / 55 / 59 / 54
 //
 // 语义：
+//   top1 —— 本文件全部类型名清单
+//   top2 —— 前置声明（跨文件调用需要）
 //   top3 —— 本文件所有 open 函数（导出）名清单
 //   top4 —— 本文件所有私有函数名清单
-//   top2 —— 前置声明（跨文件调用需要）
-//   top1 —— 本文件全部类型名清单
 //
 // 为什么 top1 在最后：top1 要列出全部类型，类型声明区
 // （bitSort / extern / struct）本来就在文件头，先扫类型再列清单更自然。
@@ -16106,12 +16110,14 @@ ls_bit64 pseudo_name_slot(ls_bit64 ptr, ls_bit64 len);
 ls_bit64 pseudo_top_scan(Parser *p);
 
 
-// 判断一个名字是哪个伪函数：返回文件顺序号 1..4（top3=1, top4=2, top2=3, top1=4）
+// 判断一个名字是哪个伪函数：返回文件顺序号 1..4（top1=1, top2=2, top3=3, top4=4）
+// ★ 2026-11-16 爸爸定稿：名字用新长名，顺序 top1 → top2 → top3 → top4
+//   长度按 ASCII 实测：44 / 55 / 59 / 54（勿手抄，改动前先 printf|wc -c 复核）
 ls_bit64 pseudo_name_slot(ls_bit64 ptr, ls_bit64 len){
-    or (len == 58 && util_str_eq(ptr, 58, "FALSE_FUNC_this_document_all_open_or_header_functions_top3", 58) == 1) { return 1; };
-    or (len == 48 && util_str_eq(ptr, 48, "FALSE_FUNC_this_document_all_functions_list_top4", 48) == 1) { return 2; };
-    or (len == 26 && util_str_eq(ptr, 26, "extract_function_code_top2", 26) == 1) { return 3; };
-    or (len == 37 && util_str_eq(ptr, 37, "forward_declaration_of_functions_top1", 37) == 1) { return 4; };
+    or (len == 44 && util_str_eq(ptr, 44, "FALSE_FUNC_this_document_all_data_types_top1", 44) == 1) { return 1; };
+    or (len == 55 && util_str_eq(ptr, 55, "FALSE_FUNC_this_document_front_statement_functions_top2", 55) == 1) { return 2; };
+    or (len == 59 && util_str_eq(ptr, 59, "FALSE_FUNC_this_document_open_or_header_functions_list_top3", 59) == 1) { return 3; };
+    or (len == 54 && util_str_eq(ptr, 54, "FALSE_FUNC_this_document_remaining_functions_list_top4", 54) == 1) { return 4; };
     return 0;
 }
 
@@ -16140,7 +16146,7 @@ ls_bit64 pseudo_top_scan(Parser *p){
             // 顺序校验：必须严格递增
             or (slot <= last_slot) {
                 err_parser_set(p, tok_get_line(p, i), tok_get_col(p, i),
-                          "伪函数顺序错误：必须是 top3 → top4 → top2 → top1", 65);
+                          "伪函数顺序错误：必须是 top1 → top2 → top3 → top4", 65);
                 p.pseudo_top_error = 1;
                 return 0;
             };
@@ -16162,25 +16168,25 @@ ls_bit64 pseudo_top_scan(Parser *p){
     ls_bit64 mask = p.pseudo_top_found;
     or ((mask & 1) == 0) {
         err_parser_set(p, 1, 1,
-                  "缺少伪函数 FALSE_FUNC_this_document_all_open_or_header_functions_top3()（必须位于文件头部）", 106);
+                  "缺少伪函数 FALSE_FUNC_this_document_all_data_types_top1()（必须位于文件头部）", 92);
         p.pseudo_top_error = 1;
         return 0;
     };
     or ((mask & 2) == 0) {
         err_parser_set(p, 1, 1,
-                  "缺少伪函数 FALSE_FUNC_this_document_all_functions_list_top4()（必须位于文件头部）", 96);
+                  "缺少伪函数 FALSE_FUNC_this_document_front_statement_functions_top2()（必须位于文件头部）", 103);
         p.pseudo_top_error = 1;
         return 0;
     };
     or ((mask & 4) == 0) {
         err_parser_set(p, 1, 1,
-                  "缺少伪函数 extract_function_code_top2()（必须位于文件头部）", 74);
+                  "缺少伪函数 FALSE_FUNC_this_document_open_or_header_functions_list_top3()（必须位于文件头部）", 107);
         p.pseudo_top_error = 1;
         return 0;
     };
     or ((mask & 8) == 0) {
         err_parser_set(p, 1, 1,
-                  "缺少伪函数 forward_declaration_of_functions_top1()（必须位于文件头部）", 85);
+                  "缺少伪函数 FALSE_FUNC_this_document_remaining_functions_list_top4()（必须位于文件头部）", 102);
         p.pseudo_top_error = 1;
         return 0;
     };
@@ -16417,10 +16423,10 @@ ls_bit64 parser_parse_module(Parser *p){
        最后一个伪函数之后，主体循环从第一个真实声明开始。 */
     or (g_new_func_syntax == 1) {
         ls_bit64 *pi3 = p.pseudo_top_idx;
-        or ((p.pseudo_top_found & 1) != 0) { or (parse_pseudo_top3(p, pi3[0]) == 0) { return 0; }; };
-        or ((p.pseudo_top_found & 2) != 0) { or (parse_pseudo_top4(p, pi3[1]) == 0) { return 0; }; };
-        or ((p.pseudo_top_found & 4) != 0) { or (parse_pseudo_top2(p, pi3[2]) == 0) { return 0; }; };
-        or ((p.pseudo_top_found & 8) != 0) { or (parse_pseudo_top1(p, pi3[3]) == 0) { return 0; }; };
+        or ((p.pseudo_top_found & 1) != 0) { or (parse_pseudo_top1(p, pi3[0]) == 0) { return 0; }; };
+        or ((p.pseudo_top_found & 2) != 0) { or (parse_pseudo_top2(p, pi3[1]) == 0) { return 0; }; };
+        or ((p.pseudo_top_found & 4) != 0) { or (parse_pseudo_top3(p, pi3[2]) == 0) { return 0; }; };
+        or ((p.pseudo_top_found & 8) != 0) { or (parse_pseudo_top4(p, pi3[3]) == 0) { return 0; }; };
         ls_bit64 last_end = 0;
         ls_bit64 pz = 0;
         loop (pz = 0; pz < 4 ; pz = pz + 1; ;) {
