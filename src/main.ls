@@ -260,7 +260,11 @@ bitSort TokenKind {
     TOK_SHL_ASSIGN      = 68,   /* "<<=" */
     TOK_SHR_ASSIGN      = 69,   /* ">>=" */
 
-    TOK_KIND_COUNT      = 70    /* 哨兵：TokenKind 总数 */
+    /* ===== 契约关键字 v2（2026-11-16 阶段 1）===== */
+    TOK_KW_REQUIRE      = 70,   /* "REQUIRE"：传参契约前缀 */
+    TOK_KW_ENSURE       = 71,   /* "ENSURE"：返回契约前缀 */
+
+    TOK_KIND_COUNT      = 72    /* 哨兵：TokenKind 总数 */
 }
 
 // ============================================================
@@ -318,7 +322,8 @@ bitSort AstKind {
     AST_CALL_CONTRACT   = 34,   /* 函数契约 @funA(a, b)   —— 语句开头 */
     AST_RETURN_CONTRACT = 35,   /* 返回契约 return @(P); —— return 后 */
     AST_VAR_CONTRACT    = 36,   /* 变量契约 T x = @(P)E; —— '=' 后 */
-    AST_KIND_COUNT      = 37    /* 哨兵：AstKind 总数 */
+    AST_PSEUDO_FUNC     = 38,   /* 伪函数 FALSE_FUNC_xxx_topN（语法 v2，阶段 3 启用） */
+    AST_KIND_COUNT      = 39    /* 哨兵：AstKind 总数 */
 }
 
 // ============================================================
@@ -810,6 +815,14 @@ ls_bit64 g_protocol_print = 0;
 //      默认开会让依赖模块全工程编不过。需要时显式传 --strict-contract 开启。
 //   ⚠️ 三侧统一：C 侧 g_contract_strict 默认 0、自举侧 main_ls/sema_ls 默认 0。
 ls_bit64 g_contract_strict = 0;
+
+// ------------------------------------------------------------
+// 语法 v2（2026-11-16 阶段 2）—— 新函数写法开关
+//   0 = 旧语法（func(args)，默认；本文件自身暂用旧语法）
+//   1 = 新语法（func:(label:type)name）+ 调用 name:label:value
+// 由 CLI --new-func-syntax 置 1，模块级全局（flow_compile 参数已近 11 参上限）
+// ------------------------------------------------------------
+ls_bit64 g_new_func_syntax = 0;
 
 // ------------------------------------------------------------
 // ------------------------------------------------------------
@@ -1323,7 +1336,7 @@ ls_bit64 ast_get_int(Parser *p, ls_bit64 id){
 }
 ls_bit64 ast_get_kind(Parser *p, ls_bit64 id){
     ls_bit64 *a[] = p.ast_kind;
-    ls_bit64 v = @(v < 37)(a[id]);
+    ls_bit64 v = @(v < 39)(a[id]);
     return v;
 }
 
@@ -1535,7 +1548,7 @@ ls_bit64 tok_get_kind(Parser *p, ls_bit64 i){
     // 自举坑：h1 的数组下标代码生成有缺陷（i 被折叠成 0），
     // 所以不能写 p.tok_kind[i] / *tk[]=... 形式。
     // 统一走 tok_load_at 的指针算术实现。
-    ls_bit64 v = @(v < 70)(tok_load_at(p.tok_kind, i));
+    ls_bit64 v = @(v < 72)(tok_load_at(p.tok_kind, i));
     return v;
 }
 ls_bit64 tok_get_line(Parser *p, ls_bit64 i){
@@ -1641,7 +1654,7 @@ ls_bit64 lex_classify_word(ls_bit64 src, ls_bit64 s, ls_bit64 n){
     or (n == 5) {                                  /* 5 字符：const */
         or (util_str_match_kw(src, s, "const", 5)) { return TOK_KW_CONST; };
     };
-    or (n == 6) {                                  /* 6 字符：ls_mem / module / return / extern / sizeof / import */
+    or (n == 6) {                                  /* 6 字符：ls_mem / module / return / extern / sizeof / import / ENSURE */
         or (util_str_match_kw(src, s, "ls_mem", 6)) { return TOK_KW_LS_MEM; };
         or (util_str_match_kw(src, s, "orNext", 6)) { return TOK_KW_OR_NEXT; };
         or (util_str_match_kw(src, s, "module", 6)) { return TOK_KW_MODULE; };
@@ -1649,10 +1662,12 @@ ls_bit64 lex_classify_word(ls_bit64 src, ls_bit64 s, ls_bit64 n){
         or (util_str_match_kw(src, s, "extern", 6)) { return TOK_KW_EXTERN; };
         or (util_str_match_kw(src, s, "sizeof", 6)) { return TOK_KW_SIZEOF; };
         or (util_str_match_kw(src, s, "import", 6)) { return TOK_KW_IMPORT; };
+        or (util_str_match_kw(src, s, "ENSURE", 6)) { return TOK_KW_ENSURE; };
     };
-    or (n == 7) {                                  /* 7 字符：bitSort / ls_void */
+    or (n == 7) {                                  /* 7 字符：bitSort / ls_void / REQUIRE */
         or (util_str_match_kw(src, s, "bitSort", 7)) { return TOK_KW_ENUM; };
         or (util_str_match_kw(src, s, "ls_void", 7)) { return TOK_KW_LS_VOID; };
+        or (util_str_match_kw(src, s, "REQUIRE", 7)) { return TOK_KW_REQUIRE; };
     };
     or (n == 8) {                                  /* 8 字符：bitGroup / loopStop */
         or (util_str_match_kw(src, s, "bitGroup", 8)) { return TOK_KW_STRUCT; };
@@ -5471,6 +5486,11 @@ ls_bit64 func_expr_build_call(IrBuilder *ib, ls_bit64 ast_id){
     };
 
     ls_bit64 n_args = ast_child_count(p, ast_id);
+    ls_bit64 args_stride = 1;
+    or (g_new_func_syntax == 1) {
+        n_args = n_args / 2;
+        args_stride = 2;
+    };
     or (n_args > 64) { n_args = 64; };
 
     // 1. 先全部求值到 args_m
@@ -5484,7 +5504,7 @@ ls_bit64 func_expr_build_call(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 *flt[] = flt_m;
     ls_bit64 i = 0;
     loop (; i < n_args ; ; ;) {
-        ls_bit64 arg_id = ast_child(p, ast_id, i);
+        ls_bit64 arg_id = ast_child(p, ast_id, i * args_stride + (args_stride - 1));
         ls_bit64 arg_v = expr_build(ib, arg_id);
         or (arg_v < 0) { return 0 - 1; };
         args[i] = arg_v;
@@ -5723,7 +5743,13 @@ TypeStr *func_expr_check_call(Sema *s, Parser *p, ls_bit64 id){
     Parser *fp = fparser;
 
     // 参数个数（实参用 p，形参用声明方 fp）
+    // ★ 语法 v2：AST_CALL 的 children 交替存 [label, value]，参数个数 = children/2
     ls_bit64 n_args = ast_child_count(p, id);
+    ls_bit64 args_stride = 1;      // 每个参数占几个 child 槽位
+    or (g_new_func_syntax == 1) {
+        n_args = n_args / 2;
+        args_stride = 2;
+    };
     ls_bit64 n_fn_params = ast_child_count(fp, fn_node);
     // 数 fn_params 里是 PARAM 的
     ls_bit64 cnt_params = 0;
@@ -5751,7 +5777,7 @@ TypeStr *func_expr_check_call(Sema *s, Parser *p, ls_bit64 id){
             ls_bit64 ptype_node = ast_get_child1(fp, c);
             TypeStr *param_ts = type_from_ast(fp, tab, ptype_node);
 
-            ls_bit64 arg_node = ast_child(p, id, iat);
+            ls_bit64 arg_node = ast_child(p, id, iat * args_stride + (args_stride - 1));
             TypeStr *arg_ts = expr_check(s, p, arg_node);
 
             or (param_ts != 0 && arg_ts != 0 && type_compat_strict(param_ts, arg_ts) != 1) {
@@ -5783,7 +5809,7 @@ TypeStr *func_expr_check_call(Sema *s, Parser *p, ls_bit64 id){
             pn[ia]  = pn_ptr;
             pnl[ia] = pn_len;
 
-            ls_bit64 arg_node = ast_child(p, id, ia);
+            ls_bit64 arg_node = ast_child(p, id, ia * args_stride + (args_stride - 1));
             ls_bit64 *av = arg_vals;
             ls_bit64 *ac = arg_consts;
             ls_bit64 *pv = param_vals;
@@ -5893,9 +5919,290 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
 
 
 // ============================================================
+// 语法 v2 函数解析（2026-11-16 阶段 2）
+//
+//   定义/声明：  [ENSURE:(expr)] return_type func_name : ( param_list ) {body} | ;
+//   参数：       [label :] ( [REQUIRE:(expr)] type ) param_name
+//
+// AST 落点：
+//   AST_FUNC_DECL  child1=参数链  child2=函数体  child3=返回类型  child4=ENSURE 表达式
+//   AST_PARAM      child1=类型    child2=标签 ASCII 字节值   child3=REQUIRE 表达式
+//                  flags  bit0=有标签  bit1=有 REQUIRE
+// ============================================================
+ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label);
+ls_bit64 func_parse_decl_v2(Parser *p);
+
+
+// 参数： [label :] ( [REQUIRE:(expr)] type ) name
+// out_label 非 0 时写入标签（连山 ≤8 字节 ASCII 打包成整数，按位右移 8 位取字符）
+// 返回 AST_PARAM 节点 id；失败返回 0
+ls_bit64 func_parse_param_v2(Parser *p, ls_bit64 out_label){
+    or (out_label != 0) {
+        ls_bit64 *ol = out_label;
+        *ol = 0;
+    };
+
+    /* 参数开头 const 报错 */
+    or (tok_cur_kind(p) == TOK_KW_CONST) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                  "函数参数不能用 const（用 '*' 决定是否可修改）", 62);
+        return 0;
+    };
+
+    /* ---- 可选标签：IDENT ':' ---- */
+    ls_bit64 label_bits = 0;
+    ls_bit64 has_label = 0;
+    or (tok_cur_kind(p) == TOK_IDENT && tok_peek_kind(p, 1) == TOK_COLON) {
+        ls_bit64 lp = tok_cur_str_ptr(p);
+        ls_bit64 ll = tok_cur_str_len(p);
+        or (ll > 8) {
+            err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                      "参数标签过长（最多 8 个字符）", 39);
+            return 0;
+        };
+        ls_bit64 li = 0;
+        loop (li = 0; li < ll; li = li + 1; ;) {
+            label_bits = label_bits * 256 + ls_char_at(lp, li);
+        }
+        has_label = 1;
+        tok_advance(p);      // IDENT
+        tok_advance(p);      // ':'
+    };
+
+    /* ---- 可选 REQUIRE:(expr) ---- */
+    ls_bit64 req_expr = 0;
+    ls_bit64 has_require = 0;
+    or (tok_cur_kind(p) == TOK_KW_REQUIRE) {
+        tok_advance(p);
+        tok_expect(p, TOK_COLON, "expected ':' after REQUIRE", 27);
+        tok_expect(p, TOK_LPAREN, "expected '(' after REQUIRE:", 28);
+        req_expr = expr_parse(p);
+        or (req_expr == 0) { return 0; };
+        tok_expect(p, TOK_RPAREN, "expected ')' after REQUIRE 表达式", 35);
+        has_require = 1;
+    };
+
+    /* ---- 类型 ---- */
+    ls_bit64 ptype = type_parse_decl(p);
+    or (ptype == 0) { return 0; };
+
+    ls_bit64 pf = ast_get_flags(p, ptype);
+    or ((pf & AST_FLAG_TYPE_IS_CONST) != 0) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                  "函数参数不能用 const", 27);
+        return 0;
+    };
+
+    /* void / ls_void 不能作参数类型 */
+    ls_bit64 tn_ptr = ast_get_name_ptr(p, ptype);
+    ls_bit64 tn_len = ast_get_name_len(p, ptype);
+    or (util_str_eq(tn_ptr, tn_len, "void", 4)) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                  "void/ls_void 不能作参数类型", 34);
+        return 0;
+    };
+    or (util_str_eq(tn_ptr, tn_len, "ls_void", 7)) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                  "void/ls_void 不能作参数类型", 34);
+        return 0;
+    };
+
+    /* ---- 参数名 ---- */
+    or (tok_cur_kind(p) != TOK_IDENT) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected parameter name", 23);
+        return 0;
+    };
+    ls_bit64 pline = tok_cur_line(p);
+    ls_bit64 pcol = tok_cur_col(p);
+    ls_bit64 pp = tok_cur_str_ptr(p);
+    ls_bit64 pl = tok_cur_str_len(p);
+    tok_advance(p);
+
+    ls_bit64 pid = ast_new(p, AST_PARAM, pline, pcol);
+    ast_set_name(p, pid, pp, pl);
+    ast_set_child1(p, pid, ptype);
+    ast_set_child2(p, pid, label_bits);
+    or (has_require != 0) { ast_set_child3(p, pid, req_expr); };
+
+    ls_bit64 pfl = 0;
+    or (has_label != 0)   { pfl = pfl + 1; };
+    or (has_require != 0) { pfl = pfl + 2; };
+    ast_set_flags(p, pid, pfl);
+
+    or (out_label != 0) {
+        ls_bit64 *ol = out_label;
+        *ol = label_bits;
+    };
+    return pid;
+}
+
+
+// 定义/声明： [ENSURE:(expr)] return_type func_name : ( params ) {body} | ;
+ls_bit64 func_parse_decl_v2(Parser *p){
+    ls_bit64 line = tok_cur_line(p);
+    ls_bit64 col = tok_cur_col(p);
+
+    /* ---- 可选返回契约 ENSURE:(expr) ---- */
+    ls_bit64 ensure_expr = 0;
+    or (tok_cur_kind(p) == TOK_KW_ENSURE) {
+        tok_advance(p);
+        tok_expect(p, TOK_COLON, "expected ':' after ENSURE", 26);
+        tok_expect(p, TOK_LPAREN, "expected '(' after ENSURE:", 27);
+        ensure_expr = expr_parse(p);
+        or (ensure_expr == 0) { return 0; };
+        tok_expect(p, TOK_RPAREN, "expected ')' after ENSURE 表达式", 34);
+    };
+
+    /* ---- 返回类型 ---- */
+    ls_bit64 ret_type = type_parse_decl(p);
+    or (ret_type == 0) { return 0; };
+
+    ls_bit64 rf = ast_get_flags(p, ret_type);
+    or ((rf & AST_FLAG_TYPE_IS_CONST) != 0) {
+        err_parser_set(p, line, col, "函数返回类型不能用 const", 33);
+        return 0;
+    };
+
+    /* ---- 函数名 ---- */
+    or (tok_cur_kind(p) != TOK_IDENT) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected function name", 21);
+        return 0;
+    };
+    ls_bit64 name_ptr = tok_cur_str_ptr(p);
+    ls_bit64 name_len = tok_cur_str_len(p);
+    tok_advance(p);
+
+    /* ---- ':' 而非 '(' ---- */
+    or (tok_cur_kind(p) == TOK_LPAREN) {
+        err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
+                     "新语法函数名后必须用 ':'，不是 '('", 39,
+                     "写法：ls_bit64 foo:(ls_bit64)a,str:(ls_bit64*)b", 50);
+        return 0;
+    };
+    tok_expect(p, TOK_COLON, "expected ':' after function name", 31);
+
+    ls_bit64 fid = ast_new(p, AST_FUNC_DECL, line, col);
+    ast_set_name(p, fid, name_ptr, name_len);
+    ast_set_child3(p, fid, ret_type);          // 返回类型
+    or (ensure_expr != 0) { ast_set_child4(p, fid, ensure_expr); };
+
+    /* ---- 参数列表 ---- */
+    tok_expect(p, TOK_LPAREN, "expected '('", 10);
+    or (tok_cur_kind(p) == TOK_KW_LS_VOID && tok_peek_kind(p, 1) == TOK_RPAREN) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                  "空参数请用 '()'，不要用 '(void)' 或 '(ls_void)'", 57);
+        return 0;
+    };
+
+    loop (; ; ; ;) {
+        or (tok_cur_kind(p) == TOK_RPAREN || tok_cur_kind(p) == TOK_EOF) { loopStop; };
+        ls_bit64 pid = func_parse_param_v2(p, 0);
+        or (pid == 0) { return 0; };
+        ast_add_child(p, fid, pid);
+        or (tok_cur_kind(p) == TOK_COMMA) { tok_advance(p); };
+    }
+    tok_expect(p, TOK_RPAREN, "expected ')'", 10);
+
+    /* ---- extern 无体 ---- */
+    or (tok_cur_kind(p) == TOK_SEMI) {
+        tok_advance(p);
+        ast_set_flags(p, fid, AST_FLAG_FUNC_IS_FORWARD);
+        return fid;
+    };
+
+    /* ---- 函数体 ---- */
+    or (tok_cur_kind(p) != TOK_LBRACE) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected '{' or ';'", 18);
+        return 0;
+    };
+    ls_bit64 body = control_parse_block(p);
+    or (body == 0) { return 0; };
+    ast_set_child2(p, fid, body);
+    return fid;
+}
+
+
+// ============================================================
+// 语法 v2 调用解析（2026-11-16 阶段 2）
+//
+//   func_name : label : value , label : value , ... ;
+//
+// AST_CALL children 交替存 label 字节值与 value 节点：
+//   children[0] = label0(整数), children[1] = value0(节点), ...
+// 无标签参数 label 写 0。ast_children_count = 2 × 参数个数。
+// ============================================================
+ls_bit64 expr_parse_call_v2(Parser *p, ls_bit64 ident_node);
+ls_bit64 expr_parse_call_v2(Parser *p, ls_bit64 ident_node){
+    ls_bit64 line = tok_cur_line(p);
+    ls_bit64 col = tok_cur_col(p);
+    tok_advance(p);                        // ':'
+
+    ls_bit64 cid = ast_new(p, AST_CALL, line, col);
+    ast_set_child1(p, cid, ident_node);
+
+    loop (; ; ; ;) {
+        or (tok_cur_kind(p) == TOK_SEMI || tok_cur_kind(p) == TOK_RPAREN ||
+            tok_cur_kind(p) == TOK_RBRACE || tok_cur_kind(p) == TOK_EOF) { loopStop; };
+
+        /* 可选标签： IDENT ':' value  （value 不能以 ':' 开头） */
+        ls_bit64 label_bits = 0;
+        or (tok_cur_kind(p) == TOK_IDENT && tok_peek_kind(p, 1) == TOK_COLON) {
+            ls_bit64 lp = tok_cur_str_ptr(p);
+            ls_bit64 ll = tok_cur_str_len(p);
+            or (ll > 8) {
+                err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                          "实参标签过长（最多 8 个字符）", 36);
+                return 0;
+            };
+            ls_bit64 li = 0;
+            loop (li = 0; li < ll; li = li + 1; ;) {
+                label_bits = label_bits * 256 + ls_char_at(lp, li);
+            }
+            tok_advance(p);      // IDENT
+            tok_advance(p);      // ':'
+        };
+
+        /* 标签占 1 个 child 槽位（整数），值占下一个槽位 */
+        ast_add_child(p, cid, label_bits);
+
+        ls_bit64 a = expr_parse(p);
+        or (a == 0) { return 0; };
+        ast_add_child(p, cid, a);
+
+        or (tok_cur_kind(p) == TOK_COMMA) { tok_advance(p); };
+    }
+    return cid;
+}
+
+
+// ============================================================
+// parse_one_func（2026-11-16 阶段 2 骨架）
+//   只解析 token 区间 [tok_start, tok_end) 内的一个函数定义。
+//   ⚠️ 骨架阶段：AST 计数等全局状态隔离留到阶段 6（--emit-one）实现。
+// ============================================================
+ls_bit64 parse_one_func(Parser *p, ls_bit64 tok_start, ls_bit64 tok_end);
+ls_bit64 parse_one_func(Parser *p, ls_bit64 tok_start, ls_bit64 tok_end){
+    ls_bit64 saved_pos = p.tok_pos;
+    p.tok_pos = tok_start;
+    ls_bit64 fid = func_parse_decl_v2(p);
+    or (fid != 0 && p.tok_pos > tok_end) {
+        err_parser_set(p, tok_cur_line(p), tok_cur_col(p),
+                  "parse_one_func：函数解析越过区间末尾", 45);
+        p.tok_pos = saved_pos;
+        return 0;
+    };
+    ls_bit64 saved_end = p.tok_pos;
+    p.tok_pos = saved_pos;
+    return fid;
+}
+
+
+// ============================================================
 // 函数解析
 // ============================================================
 ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_bit64 is_open){
+    /* 语法 v2 开关：新语法走独立解析路径，旧路径完全不动 */
+    or (g_new_func_syntax == 1) { return func_parse_decl_v2(p); };
 
     ls_bit64 line = tok_cur_line(p);
     ls_bit64 col = tok_cur_col(p);
@@ -7136,6 +7443,10 @@ ls_bit64 expr_parse_primary(Parser *p){
     or (k == TOK_IDENT) {
         ls_bit64 id = expr_parse_ident(p);
         or (tok_cur_kind(p) == TOK_LPAREN) { return expr_parse_call(p, id); };
+        /* 语法 v2：IDENT ':' → name:label:value 调用（IDENT '(' 优先，两条不冲突） */
+        or (g_new_func_syntax == 1 && tok_cur_kind(p) == TOK_COLON) {
+            return expr_parse_call_v2(p, id);
+        };
         return id;
     };
     or (k == TOK_LPAREN) {
@@ -15776,6 +16087,9 @@ ls_bit64 main(ls_bit64 argc, ls_bit64 argv, ls_bit64 envp){
         or (arg_len == 19 && util_str_eq(arg, 19, "--no-protocol-print", 19) == 1) { contract_switch_set_protocol_print(0); };
         or (arg_len == 17 && util_str_eq(arg, 17, "--strict-contract", 17) == 1) { strict_contract = 1; };
         or (arg_len == 12 && util_str_eq(arg, 12, "--dump-tokens", 13) == 1) { dump_tokens = 1; };
+        /* 语法 v2 开关（2026-11-16 阶段 2）：新函数写法 func:(...) / 调用 name:label:value */
+        or (arg_len == 17 && util_str_eq(arg, 17, "--new-func-syntax", 17) == 1) { g_new_func_syntax = 1; };
+        or (arg_len == 20 && util_str_eq(arg, 20, "--no-new-func-syntax", 20) == 1) { g_new_func_syntax = 0; };
 
         // --codegen_emit-asm / --dump-ir 需要参数
         or (arg_len == 10 && util_str_eq(arg, 10, "--emit-asm", 10) == 1) {
