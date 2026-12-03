@@ -5426,7 +5426,7 @@ ls_bit64 func_check_body(Sema *s, Parser *p, ls_bit64 d){
 //   （如 util_int_to_dec_digits 声明后又定义），编译器自身就得靠这种写法自举。
 //   而且生产侧自身不报重名、自举侧却报，会让三层自举无法收敛。
 //   函数重名的真正兜底是汇编器：symbol '_x' is already defined。
-ls_bit64 func_check_decl_s1(Parser *p, SymTab *st, ls_bit64 d){
+ls_bit64 func_check_decl_s1(Sema *s, Parser *p, SymTab *st, ls_bit64 d){
     ls_bit64 name_ptr = ast_get_name_ptr(p, d);
     ls_bit64 name_len = ast_get_name_len(p, d);
 
@@ -5434,6 +5434,59 @@ ls_bit64 func_check_decl_s1(Parser *p, SymTab *st, ls_bit64 d){
     or (existing < st.n_syms) {
         ls_bit64 sk[] = st.sym_kind;
         or (sk[existing] == SYM_FUNC) {
+            /* 已存在同名函数：允许 前向+定义、定义+前向、前向+前向，
+               只有 定义+定义 才报重定义（对齐 C 版 sema.c）。
+               返回类型相同 → 函数重复定义；不同 → 返回类型歧义。 */
+            ls_bit64 sn[] = st.sym_node;
+            ls_bit64 old = sn[existing];
+            or (old == 0) {
+                /* 旧节点丢失，直接覆盖 */
+                symtab_insert(st, SYM_FUNC, name_ptr, name_len, d, 0, 0, 0);
+                return 0;
+            };
+            ls_bit64 old_flags = ast_get_flags(p, old);
+            ls_bit64 new_flags = ast_get_flags(p, d);
+            ls_bit64 old_fwd = old_flags & AST_FLAG_FUNC_IS_FORWARD;
+            ls_bit64 new_fwd = new_flags & AST_FLAG_FUNC_IS_FORWARD;
+            or (old_fwd != 0 && new_fwd == 0) {
+                /* 前向 + 定义：用定义替换 */
+                sn[existing] = d;
+                return 0;
+            };
+            or (old_fwd == 0 && new_fwd != 0) {
+                /* 定义 + 前向：忽略前向 */
+                return 0;
+            };
+            or (old_fwd != 0 && new_fwd != 0) {
+                /* 前向 + 前向：允许多次声明 */
+                return 0;
+            };
+            /* 定义 + 定义：报错，区分返回类型同名/异名 */
+            ls_bit64 ort = ast_get_child3(p, old);
+            ls_bit64 nrt = ast_get_child3(p, d);
+            ls_bit64 orp = 0;
+            ls_bit64 orl = 0;
+            ls_bit64 nrp = 0;
+            ls_bit64 nrl = 0;
+            or (ort != 0) { orp = ast_get_name_ptr(p, ort); orl = ast_get_name_len(p, ort); };
+            or (nrt != 0) { nrp = ast_get_name_ptr(p, nrt); nrl = ast_get_name_len(p, nrt); };
+            ls_bit64 same_ret = 0;
+            or (orp != 0 && nrp != 0) {
+                or (util_str_eq(orp, orl, nrp, nrl) == 1) { same_ret = 1; };
+            };
+            /* 拼消息：前缀(20B) + name + '(1B) */
+            ls_bit64 total = 20 + name_len + 1;
+            ls_mem *buf_m = ls_alloc(total + 1);
+            ls_bit64 bp = buf_m;
+            or (same_ret == 1) {
+                ls_memcpy(bp, "函数重复定义 '", 20);
+            };
+            or (same_ret == 0) {
+                ls_memcpy(bp, "返回类型歧义 '", 20);
+            };
+            ls_memcpy(bp + 20, name_ptr, name_len);
+            ls_memcpy(bp + 20 + name_len, "'", 1);
+            err_sema_add(s, ast_get_line(p, d), ast_get_col(p, d), bp, total);
             return 0;
         };
     };
@@ -9242,7 +9295,7 @@ ls_bit64 control_check_module_decls(Sema *s, Parser *p, ls_bit64 ast_id){
         or (kd == AST_ENUM_DECL) { enum_check_decl(p, s.st, d); };
         or (kd == AST_TYPEDEF_DECL) { struct_typedef_check(p, s.st, d); };
         or (kd == AST_FUNC_DECL) {
-            func_check_decl_s1(p, s.st, d);
+            func_check_decl_s1(s, p, s.st, d);
         };
         or (kd == AST_VAR_DECL)  { var_array_struct_check_decl_s1(p, s.st, d); };
         i = i + 1;
