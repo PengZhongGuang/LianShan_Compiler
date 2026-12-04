@@ -5949,8 +5949,8 @@ ls_bit64 s41_ensure_guard(IrBuilder *ib, ls_bit64 fn_node){
     or (fn_node == 0) { return 0; };
     Parser *p = ib.p;
     or (ast_get_kind(p, fn_node) != AST_FUNC_DECL) { return 0; };
-    ls_bit64 f = ast_get_flags(p, fn_node);
-    or ((f & AST_FLAG_FUNC_HAS_ENSURE_RET) == 0) { return 0; };
+    /* ★ 2026-12-04（对齐 C 版）：判据改成「child4 有没有 ENSURE 条件」，不再看 flag。
+       C 版 build_return 就是直接看 current_func_node->u.func.ensure_cond。 */
     ls_bit64 ens = ast_get_child4(p, fn_node);
     or (ens == 0) { return 0; };
     /* ★ 2026-12-04（对齐 C 版 ENSURE 求值时机）：契约条件在**返回值写入隐式变量之后**
@@ -5967,10 +5967,8 @@ ls_bit64 s41_ensure_guard(IrBuilder *ib, ls_bit64 fn_node){
    src：return 表达式的 vreg（<0 表示无返回值，此时只发守卫） */
 ls_bit64 s41_return_ensure(IrBuilder *ib, ls_bit64 fn_node, ls_bit64 src){
     or (fn_node == 0) { return 0; };
-    Parser *p = ib.p;
-    ls_bit64 f = ast_get_flags(p, fn_node);
-    or ((f & AST_FLAG_FUNC_HAS_ENSURE_RET) == 0) { return 0; };
-    or (src >= 0) { s41_set_ret_val(ib, fn_node, src); };
+    /* ★ 2026-12-04（对齐 C 版 build_return）：不再写隐式返回值变量（C 版没有这东西），
+       只发 ENSURE 守卫。src 保持没用到 —— 保留参数是为了不改调用点。 */
     s41_ensure_guard(ib, fn_node);
     return 1;
 }
@@ -6780,7 +6778,13 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
                 "ls_void 函数不可有 ENSURE", 26);
             return 0;
         };
-        ast_set_flags(p, fid, ast_get_flags(p, fid) + AST_FLAG_FUNC_HAS_ENSURE_RET);
+        /* ★ 2026-12-04（对齐 C 版 ir_builder.c build_return）：C 版**没有**隐式返回值
+           变量。它在每个 return 处直接 build_expr(ensure_cond) —— 那时形参还在作用域，
+           不需要把返回值绑进 var_map。
+           原来这里置 HAS_ENSURE_RET → func_build 会 var_insert 一个「返回值名」变量，
+           而 ensure_first_ident(`b != 0 && a/b > 0`) 取到的就是形参 b →
+           多插一条 b→v2，把真形参 b→v1 盖住 → 契约恒失败。
+           现在不再置位，隐式变量路径整体废弃。 */
     };
 
     /* extern 函数无体 */
@@ -6829,7 +6833,7 @@ ls_bit64 func_parse_colon(Parser *p, ls_bit64 ret_type, ls_bit64 name_ptr,
        隐式返回值变量，抢在形参前面占 vreg（实测：b 被解析成 v2=0，契约恒失败）。 */
     or (ensure_expr != 0) { ast_set_child4(p, fid, ensure_expr); };
     or (ensure_expr != 0 && ensure_ret_name != 0) { ast_set_child5(p, fid, ensure_ret_name); };
-    or (ensure_expr != 0 && ensure_ret_name != 0) { ast_set_flags(p, fid, ast_get_flags(p, fid) + AST_FLAG_FUNC_HAS_ENSURE_RET); };
+    /* ★ 2026-12-04：同 6783 处 —— HAS_ENSURE_RET 隐式返回值变量路径整体废弃。 */
 
     /* 形参：`标签:(类型*)名字 , ...`（标签可选，(类型) 可选） */
     ls_bit64 go = 1;
