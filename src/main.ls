@@ -399,6 +399,9 @@ extern ls_bit64 ls_memcpy(ls_bit64 dst, ls_bit64 src, ls_bit64 n);
 extern ls_bit64 ls_memset(ls_bit64 dst, ls_bit64 val, ls_bit64 n);
 extern ls_bit64 ls_char_at(ls_bit64 s, ls_bit64 i);
 extern ls_bit64 ls_strlen(ls_bit64 s);
+extern ls_bit64 ls_strcpy(ls_bit64 dst, ls_bit64 src);
+extern ls_bit64 ls_strcat(ls_bit64 a, ls_bit64 b);
+extern ls_bit64 ls_strncpy(ls_bit64 dst, ls_bit64 src, ls_bit64 n);
 extern ls_bit64 ls_print_str(ls_bit64 buf, ls_bit64 len);
 extern ls_bit64 ls_print_int(ls_bit64 x);
 extern ls_bit64 ls_print_ln();
@@ -606,6 +609,11 @@ open bitGroup SymTab {
     //   → 报 "function argument count mismatch"（基础库 import ls_platform 全挂）。
     // ★ 与 sym_dims 一样放最末尾，避免改动前面字段偏移。
     ls_bit64 *sym_parser;
+
+    // 每个作用域是否「函数体根作用域」（唯一性检查的边界）。
+    //   与 C 版 Scope.func_body 对齐：从最内层往外查，查到函数体根就停。
+    //   ★ 放最末尾，避免改动前面字段偏移。
+    ls_bit64 *scope_func_body;
 }
 
 // ============================================================
@@ -633,6 +641,10 @@ open bitGroup Sema {
     //   与 C 侧 ls_sema_set_current_func / get_current_func 对齐
     //   0 = 不在函数体内
     ls_bit64 cur_func;
+    // 当前函数体的符号起点（= 进入函数作用域那一刻的 st.n_syms）
+    //   唯一性检查只在这个下标之后查，天然不会串到上一个函数。
+    //   -1 = 不在函数体内
+    ls_bit64 func_sym_start;
 }
 open bitGroup ErrMsg {
     ls_bit64 ptr;
@@ -1292,9 +1304,9 @@ ls_bit64 ast_add_child(Parser *p, ls_bit64 id, ls_bit64 child){
 
     or (acc[id] >= acp[id]) {
         ls_bit64 new_cap = acp[id] * 2;
-        ls_mem *np = ls_alloc(new_cap * 8);
-        ls_memcpy(np, acs[id], acc[id] * 8);
-        acs[id] = np;
+        ls_mem *np__2 = ls_alloc(new_cap * 8);
+        ls_memcpy(np__2, acs[id], acc[id] * 8);
+        acs[id] = np__2;
         acp[id] = new_cap;
     };
 
@@ -1870,13 +1882,13 @@ ls_bit64 lex_scan_number(Parser *p){
             p.pos = p.pos + 2;
             p.col = p.col + 2;
             loop (; p.pos < p.src_len ; ; ;) {
-                ls_bit64 cc = ls_char_at(p.src, p.pos);
-                or (!util_char_is_hex_digit(cc)) { loopStop; };
-                ls_bit64 d = 0;
-                or (cc >= 48 && cc <= 57) { d = cc - 48; };
-                or (cc >= 97 && cc <= 102) { d = cc - 97 + 10; };
-                or (cc >= 65 && cc <= 70) { d = cc - 65 + 10; };
-                val = val * 16 + d;
+                ls_bit64 cc__2 = ls_char_at(p.src, p.pos);
+                or (!util_char_is_hex_digit(cc__2)) { loopStop; };
+                ls_bit64 d__2 = 0;
+                or (cc__2 >= 48 && cc__2 <= 57) { d__2 = cc__2 - 48; };
+                or (cc__2 >= 97 && cc__2 <= 102) { d__2 = cc__2 - 97 + 10; };
+                or (cc__2 >= 65 && cc__2 <= 70) { d__2 = cc__2 - 65 + 10; };
+                val = val * 16 + d__2;
                 p.pos = p.pos + 1;
                 p.col = p.col + 1;
             }
@@ -1886,9 +1898,9 @@ ls_bit64 lex_scan_number(Parser *p){
     };
 
     loop (; p.pos < p.src_len ; ; ;) {
-        ls_bit64 cc = ls_char_at(p.src, p.pos);
-        or (!util_char_is_digit(cc)) { loopStop; };
-        val = val * 10 + (cc - 48);    /* '0' */
+        ls_bit64 cc__3 = ls_char_at(p.src, p.pos);
+        or (!util_char_is_digit(cc__3)) { loopStop; };
+        val = val * 10 + (cc__3 - 48);    /* '0' */
         p.pos = p.pos + 1;
         p.col = p.col + 1;
     }
@@ -2050,9 +2062,9 @@ ls_bit64 lex_scan_string(Parser *p){
     ls_bit64 si = 0;
     ls_bit64 di = 0;
     loop (; si < content_len ; ; ;) {
-        ls_bit64 c = ls_char_at(p.src, content_start + si);
+        ls_bit64 c__2 = ls_char_at(p.src, content_start + si);
         ls_bit64 known = 0;
-        or (c == 92) {
+        or (c__2 == 92) {
             or (si + 1 < content_len) {
                 ls_bit64 nc = ls_char_at(p.src, content_start + si + 1);
                 or (nc == 110) {
@@ -2067,34 +2079,34 @@ ls_bit64 lex_scan_string(Parser *p){
                 };
                 or (nc == 116) {
                     // \t → 0x09
-                    ls_mem *tmp = ls_alloc(8);
-                    ls_bit64 *tp[] = tmp;
-                    tp[0] = 9;
-                    ls_memcpy(buf + di, tmp, 1);
+                    ls_mem *tmp__2 = ls_alloc(8);
+                    ls_bit64 *tp__2[] = tmp__2;
+                    tp__2[0] = 9;
+                    ls_memcpy(buf + di, tmp__2, 1);
                     di = di + 1; si = si + 2; known = 1;
                 };
                 or (nc == 114) {
                     // \r → 0x0D
-                    ls_mem *tmp = ls_alloc(8);
-                    ls_bit64 *tp[] = tmp;
-                    tp[0] = 13;
-                    ls_memcpy(buf + di, tmp, 1);
+                    ls_mem *tmp__3 = ls_alloc(8);
+                    ls_bit64 *tp__3[] = tmp__3;
+                    tp__3[0] = 13;
+                    ls_memcpy(buf + di, tmp__3, 1);
                     di = di + 1; si = si + 2; known = 1;
                 };
                 or (nc == 34) {
                     // \" → 0x22
-                    ls_mem *tmp = ls_alloc(8);
-                    ls_bit64 *tp[] = tmp;
-                    tp[0] = 34;
-                    ls_memcpy(buf + di, tmp, 1);
+                    ls_mem *tmp__4 = ls_alloc(8);
+                    ls_bit64 *tp__4[] = tmp__4;
+                    tp__4[0] = 34;
+                    ls_memcpy(buf + di, tmp__4, 1);
                     di = di + 1; si = si + 2; known = 1;
                 };
                 or (nc == 92) {
                     // \\ → 0x5C
-                    ls_mem *tmp = ls_alloc(8);
-                    ls_bit64 *tp[] = tmp;
-                    tp[0] = 92;
-                    ls_memcpy(buf + di, tmp, 1);
+                    ls_mem *tmp__5 = ls_alloc(8);
+                    ls_bit64 *tp__5[] = tmp__5;
+                    tp__5[0] = 92;
+                    ls_memcpy(buf + di, tmp__5, 1);
                     di = di + 1; si = si + 2; known = 1;
                 };
             };
@@ -2104,7 +2116,7 @@ ls_bit64 lex_scan_string(Parser *p){
                 si = si + 1;
             };
         };
-        or (c != 92) {
+        or (c__2 != 92) {
             ls_memcpy(buf + di, p.src + content_start + si, 1);
             di = di + 1;
             si = si + 1;
@@ -2150,14 +2162,14 @@ ls_bit64 lex_skip_ws_comments(Parser *p){
                     p.pos = p.pos + 2;
                     p.col = p.col + 2;
                     loop (; p.pos < p.src_len ; ; ;) {
-                        ls_bit64 cc = ls_char_at(p.src, p.pos);
-                        or (cc == 10) {        /* '\n' */
+                        ls_bit64 cc__2 = ls_char_at(p.src, p.pos);
+                        or (cc__2 == 10) {        /* '\n' */
                             p.pos = p.pos + 1;
                             p.line = p.line + 1;
                             p.col = 1;
                         };
-                        or (cc != 10) {
-                            or (cc == 42) {    /* '*' */
+                        or (cc__2 != 10) {
+                            or (cc__2 == 42) {    /* '*' */
                                 ls_bit64 cn = ls_char_at(p.src, p.pos + 1);
                                 or (cn == 47) {   /* '/' */
                                     p.pos = p.pos + 2;
@@ -2214,6 +2226,7 @@ ls_bit64 symtab_ensure_scope_cap(SymTab *st){
     ls_bit64 new_bytes = new_cap * 8;
     st.scope_start = util_arr_grow_persistent(st.scope_start, old_bytes, new_bytes);
     st.scope_end   = util_arr_grow_persistent(st.scope_end,   old_bytes, new_bytes);
+    st.scope_func_body = util_arr_grow_persistent(st.scope_func_body, old_bytes, new_bytes);
     st.cap_scopes = new_cap;
     return 0;
 }
@@ -2398,6 +2411,7 @@ SymTab *symtab_new(){
     st.sym_dims_n = 0;
     st.sym_dims = 0;
     st.sym_parser = 0;
+    st.scope_func_body = 0;
     st.sym_type_str_ptr = 0;
     st.sym_type_str_len = 0;
     st.sym_type_depth = 0;
@@ -2421,9 +2435,57 @@ ls_bit64 symtab_push_scope(SymTab *st){
     ls_bit64 *se[] = st.scope_end;
     ss[idx] = st.n_syms;
     se[idx] = st.n_syms;
+    ls_bit64 *sfb[] = st.scope_func_body;
+    sfb[idx] = 0;
     st.n_scopes = idx + 1;
     st.cur_depth = st.cur_depth + 1;
     return 0;
+}
+
+// 标记第 idx 个作用域为「函数体根作用域」（唯一性检查边界）
+ls_bit64 symtab_mark_func_body(SymTab *st, Sema *s){
+    or (st.n_scopes == 0) { return 0; };
+    ls_bit64 idx = st.n_scopes - 1;
+    ls_bit64 *sfb[] = st.scope_func_body;
+    sfb[idx] = 1;
+    // 记录本次函数体的符号起点（此时形参已插入，所以起点要往前回退到形参首）
+    ls_bit64 *chk[] = st.scope_start;
+    s.func_sym_start = chk[idx];
+    return 0;
+}
+
+// 在「当前作用域 → 函数体根作用域（含）」范围内按名字查符号
+//   返回符号索引；未找到返回 -1
+//   skip_node：跳过这个 AST 节点自己（调用方通常刚 insert 过，避免匹配到自己）
+//   ⚠️ 作用域模型：pop_scope 只减 cur_depth、不回收 n_scopes；
+//      所以同一个 depth 号会被**后面的函数重复使用**。
+//      因此这里不能按 depth 逐层比，必须先定位「当前函数体根作用域」的符号起点，
+//      只在这个下标之后查，才不会串到上一个函数的符号。
+ls_bit64 symtab_lookup_in_func_body(SymTab *st, Sema *s, ls_bit64 name_ptr, ls_bit64 name_len,
+                                    ls_bit64 skip_node){
+    // func_sym_start 由 symtab_mark_func_body 在进入函数作用域时记下，
+    //   只在这个下标之后查 → 天然不会串到上一个函数。
+    ls_bit64 start = s.func_sym_start;
+    or (start < 0) { return st.n_syms; };
+
+    ls_bit64 *snn[] = st.sym_node;
+    ls_bit64 *snl[] = st.sym_name_len;
+    ls_bit64 *snp[] = st.sym_name_ptr;
+    ls_bit64 found_idx = st.n_syms;
+    ls_bit64 j = st.n_syms;
+    ls_bit64 jj = 0;
+    ls_bit64 hit1 = 0;
+    ls_bit64 hit2 = 0;
+    loop (; j > start ; j = j - 1 ; ;) {
+        jj = j - 1;
+        hit1 = 0;
+        hit2 = 0;
+        or (snn[jj] != skip_node) { hit1 = 1; };
+        or (snl[jj] == name_len) { hit2 = 1; };
+        or (hit1 == 1 && hit2 == 1) { or (util_str_eq(snp[jj], name_len, name_ptr, name_len) == 1) { found_idx = jj; }; };
+        jj = jj + 0;
+    }
+    return found_idx;
 }
 
 // 补 const_val / has_const（4 参数，全寄存器传）
@@ -2833,11 +2895,11 @@ ls_bit64 type_parse_decl(Parser *p){
 
     /* ls_mem：至少一个 * */
     or (t == TOK_KW_LS_MEM) {
-        ls_bit64 line = tok_cur_line(p);
-        ls_bit64 col = tok_cur_col(p);
+        ls_bit64 line__2 = tok_cur_line(p);
+        ls_bit64 col__2 = tok_cur_col(p);
         tok_advance(p);
-        ls_bit64 tid = ast_new(p, AST_TYPE, line, col);
-        ast_set_name(p, tid, "ls_mem", 6);
+        ls_bit64 tid__2 = ast_new(p, AST_TYPE, line__2, col__2);
+        ast_set_name(p, tid__2, "ls_mem", 6);
         ls_bit64 flags = 0;
         or (is_const == 1) { flags = flags + AST_FLAG_TYPE_IS_CONST; };   // ← bit 4 = is_const
         ls_bit64 depth = 0;
@@ -2847,28 +2909,28 @@ ls_bit64 type_parse_decl(Parser *p){
             depth = depth + 1;
         }
         or (depth == 0) {
-            err_parser_set(p, line, col,
+            err_parser_set(p, line__2, col__2,
                       "ls_mem 后必须跟至少一个 '*'", 35);
             return 0;
         };
-        ast_set_flags(p, tid, flags + depth);   // ← ptr_depth 在 bit 0-3
-        return tid;
+        ast_set_flags(p, tid__2, flags + depth);   // ← ptr_depth 在 bit 0-3
+        return tid__2;
     };
 
     or (t != TOK_IDENT) {
         err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected type name", 17);
         return 0;
     };
-    ls_bit64 line = tok_cur_line(p);
-    ls_bit64 col = tok_cur_col(p);
+    ls_bit64 line__3 = tok_cur_line(p);
+    ls_bit64 col__3 = tok_cur_col(p);
     ls_bit64 name_ptr = tok_cur_str_ptr(p);
     ls_bit64 name_len = tok_cur_str_len(p);
     tok_advance(p);
-    ls_bit64 tid = ast_new(p, AST_TYPE, line, col);
-    ast_set_name(p, tid, name_ptr, name_len);
+    ls_bit64 tid__3 = ast_new(p, AST_TYPE, line__3, col__3);
+    ast_set_name(p, tid__3, name_ptr, name_len);
     ls_bit64 base_flags = 0;
     or (is_const == 1) { base_flags = base_flags + AST_FLAG_TYPE_IS_CONST; };   // ← bit 4 = is_const
-    ast_set_flags(p, tid, base_flags);
+    ast_set_flags(p, tid__3, base_flags);
 
     /* 禁止 const 出现在类型名后 */
     or (tok_cur_kind(p) == TOK_KW_CONST) {
@@ -2880,8 +2942,8 @@ ls_bit64 type_parse_decl(Parser *p){
     /* 指针：* / ** / ... */
     loop (; tok_cur_kind(p) == TOK_STAR ; ; ;) {
         tok_advance(p);
-        ls_bit64 f0 = ast_get_flags(p, tid);
-        ast_set_flags(p, tid, f0 + 1);   // ← ptr_depth++，bit 0-3
+        ls_bit64 f0 = ast_get_flags(p, tid__3);
+        ast_set_flags(p, tid__3, f0 + 1);   // ← ptr_depth++，bit 0-3
     }
 
     /* 数组 */
@@ -2924,18 +2986,18 @@ ls_bit64 type_parse_decl(Parser *p){
         array_size = total;
     };
 
-    array_set_n_dims(p, tid, 0);
-    array_set_size(p, tid, 0);
+    array_set_n_dims(p, tid__3, 0);
+    array_set_size(p, tid__3, 0);
     or (n_dims > 0) {
-        ls_bit64 k = 0;
-        loop (; k < n_dims ;; ;) {
-            array_set_dim(p, tid, k, dims[k]);
-            k = k + 1;
+        ls_bit64 k__2 = 0;
+        loop (; k__2 < n_dims ;; ;) {
+            array_set_dim(p, tid__3, k__2, dims[k__2]);
+            k__2 = k__2 + 1;
         }
-        array_set_n_dims(p, tid, n_dims);
-        array_set_size(p, tid, array_size);
+        array_set_n_dims(p, tid__3, n_dims);
+        array_set_size(p, tid__3, array_size);
     };
-    return tid;
+    return tid__3;
 }
 /*
  * 区 7：变量
@@ -3364,6 +3426,85 @@ ls_bit64 var_build_scalar(IrBuilder *ib, ls_bit64 ast_id){
 }
 
 
+// 把「前缀 + 变量名 + 后缀」拼成一条错误消息，再登记（err_sema_add 只收一段）
+//   pre / suf 是字面量（带 '\0'，按 strlen 取长度）；
+//   name_ptr 是源码里的标识符（不带 '\0'，**必须按 name_len 取**）。
+//
+//   ⚠️ 两个坑（都踩过）：
+//   1) ls_alloc 的块按「8 字节步进」索引，不能 buf[i]=字节 拼字符（会留 '\0' 截断）；
+//   2) ls_strcat 不保证写回原指针，这里一律用 ls_memcpy 按字节拼。
+ls_bit64 symtab_err_with_name(Sema *s, Parser *p, ls_bit64 line, ls_bit64 col,
+                              ls_bit64 pre_ptr, ls_bit64 pre_len,
+                              ls_bit64 name_ptr, ls_bit64 name_len,
+                              ls_bit64 suf_ptr, ls_bit64 suf_len){
+    ls_bit64 pre_l = ls_strlen(pre_ptr);
+    ls_bit64 suf_l = ls_strlen(suf_ptr);
+    ls_bit64 total = pre_l + name_len + suf_l;
+
+    ls_bit64 mb = ls_alloc(1024);
+    ls_memcpy(mb, pre_ptr, pre_l);
+    ls_memcpy(mb + pre_l, name_ptr, name_len);
+    ls_memcpy(mb + pre_l + name_len, suf_ptr, suf_l);
+    ls_bit64 *raw[] = mb;
+    raw[total] = 0;
+
+    err_sema_add(s, line, col, mb, total);
+    return 0;
+}
+
+// 函数体内命名唯一性检查（与 C 版 sema.c 对齐）
+//   规则：形参 / 局部变量 / 常量，无论嵌套多少层都不许重名；也不许与全局同名。
+ls_bit64 symtab_check_redecl_local(Sema *s, Parser *p, ls_bit64 stmt,
+                                   ls_bit64 name_ptr, ls_bit64 name_len,
+                                   ls_bit64 vtype, ls_bit64 kind){
+    SymTab *st = s.st;
+    or (st == 0) { return 0; };
+    or (st.cur_depth == 0) { return 0; };   // 模块级不走这里
+
+    ls_bit64 line = ast_get_line(p, stmt);
+    ls_bit64 col = ast_get_col(p, stmt);
+
+    // 1) 与全局同名 → 报错（连山不做遮蔽）
+    ls_bit64 gj = symtab_lookup_global(st, name_ptr, name_len);
+    or (gj < st.n_syms) {
+        ls_bit64 *gn[] = st.sym_node;
+        or (gn[gj] != stmt) {
+            err_sema_add(s, line, col, "全局、局部变量名有重名", 33);
+        };
+    };
+
+    // 2) 函数体内（形参 + 任意层局部）同名 → 报错
+    // ⚠️ ls_bit64 是无符号，不能用 < 0 判失败 → 失败统一返回 n_syms
+    ls_bit64 pj = symtab_lookup_in_func_body(st, s, name_ptr, name_len, stmt);
+    or (pj >= st.n_syms) { return 0; };
+    ls_bit64 *pn[] = st.sym_node;
+    or (pn[pj] == stmt) { return 0; };
+    ls_bit64 *pk[] = st.sym_kind;
+
+    or (pk[pj] == SYM_PARAM) {
+        symtab_err_with_name(s, p, line, col,
+                             "局部变量 '", 14,
+                             name_ptr, name_len,
+                             "' 与形参名字相同（无论在那一层，必须保障命名的唯一性）", 80);
+        return 0;
+    };
+
+    // 数组重名专门文案
+    ls_bit64 is_arr = 0;
+    or (ast_get_kind(p, vtype) == AST_TYPE) {
+        or (array_get_n_dims(p, vtype) > 0) { is_arr = 1; };
+    };
+    or (is_arr == 1) {
+        err_sema_add(s, line, col, "数组名重名", 15);
+        return 0;
+    };
+    symtab_err_with_name(s, p, line, col,
+                         "函数体内有重名 '", 23,
+                         name_ptr, name_len,
+                         "'（无论在那一层，必须保障命名的唯一性）", 58);
+    return 0;
+}
+
 ls_bit64 var_array_struct_check_decl_local(Sema *s, Parser *p, ls_bit64 stmt){
     ls_bit64 name_ptr = ast_get_name_ptr(p, stmt);
     ls_bit64 name_len = ast_get_name_len(p, stmt);
@@ -3391,6 +3532,10 @@ ls_bit64 var_array_struct_check_decl_local(Sema *s, Parser *p, ls_bit64 stmt){
     ls_bit64 is_const = flags & AST_FLAG_VAR_IS_CONST;    /* bit 0 = is_const（VAR_DECL 的 flags） */
     ls_bit64 kind = SYM_VAR;
     or (is_const == 1) { kind = SYM_CONST; };
+
+    // 函数体内命名必须唯一（与 C 版 sema 对齐）：
+    //   形参 / 局部变量 / 常量，无论嵌套多少层都不许重名；也不许与全局同名。
+    symtab_check_redecl_local(s, p, stmt, name_ptr, name_len, vtype, kind);
 
     symtab_insert(s.st, kind, name_ptr, name_len, stmt, vtype, const_val, has_const);
 
@@ -3748,12 +3893,12 @@ ls_bit64 var_lookup(IrBuilder *ib, ls_bit64 name_ptr, ls_bit64 name_len){
         }
         // 检查 scope 起点 start
         or (start < end) {
-            ls_bit64 *vnl[] = ib.var_name_len;
-            or (vnl[start] == name_len) {
-                ls_bit64 *vnp[] = ib.var_name_ptr;
-                or (util_str_eq(vnp[start], name_len, name_ptr, name_len) == 1) {
-                    ls_bit64 *vvr[] = ib.var_vreg;
-                    return vvr[start];
+            ls_bit64 *vnl__2[] = ib.var_name_len;
+            or (vnl__2[start] == name_len) {
+                ls_bit64 *vnp__2[] = ib.var_name_ptr;
+                or (util_str_eq(vnp__2[start], name_len, name_ptr, name_len) == 1) {
+                    ls_bit64 *vvr__2[] = ib.var_vreg;
+                    return vvr__2[start];
                 };
             };
         };
@@ -3784,10 +3929,10 @@ ls_bit64 var_lookup_idx(IrBuilder *ib, ls_bit64 name_ptr, ls_bit64 name_len){
         }
         // 检查 scope 起点 start
         or (start < end) {
-            ls_bit64 *vnl[] = ib.var_name_len;
-            or (vnl[start] == name_len) {
-                ls_bit64 *vnp[] = ib.var_name_ptr;
-                or (util_str_eq(vnp[start], name_len, name_ptr, name_len) == 1) {
+            ls_bit64 *vnl__2[] = ib.var_name_len;
+            or (vnl__2[start] == name_len) {
+                ls_bit64 *vnp__2[] = ib.var_name_ptr;
+                or (util_str_eq(vnp__2[start], name_len, name_ptr, name_len) == 1) {
                     return start;
                 };
             };
@@ -3907,16 +4052,16 @@ ls_bit64 array_assign_build_local(IrBuilder *ib, ls_bit64 arr_id,
     ls_bit64 *vnd[] = ib.var_n_dims;
     ls_bit64 n_dims = vnd[vidx];
     or (n_dims > 0) {
-        ls_bit64_symbol idx_v = expr_build(ib, idx_id);
-        or (idx_v < 0) { return 1; };
+        ls_bit64_symbol idx_v__2 = expr_build(ib, idx_id);
+        or (idx_v__2 < 0) { return 1; };
         ls_bit64 eight = ir_new_vreg(ib, ib.current_func);
         ir_emit_mov_imm(ib, ib.current_func, eight, 8);
-        ls_bit64 off_v = ir_new_vreg(ib, ib.current_func);
-        ir_emit_binary(ib, ib.current_func, IR_MUL, off_v, idx_v, eight);
-        ls_bit64 addr_v = ir_new_vreg(ib, ib.current_func);
-        ir_emit_binary(ib, ib.current_func, IR_ADD, addr_v, base_vreg, off_v);
-        ls_bit64 svl = control_assign_build_value(ib, addr_v, rhs, op);
-        ir_emit_store(ib, ib.current_func, addr_v, svl);
+        ls_bit64 off_v__2 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_binary(ib, ib.current_func, IR_MUL, off_v__2, idx_v__2, eight);
+        ls_bit64 addr_v__2 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_binary(ib, ib.current_func, IR_ADD, addr_v__2, base_vreg, off_v__2);
+        ls_bit64 svl = control_assign_build_value(ib, addr_v__2, rhs, op);
+        ir_emit_store(ib, ib.current_func, addr_v__2, svl);
         return 1;
     };
     return 0;
@@ -4156,9 +4301,9 @@ ls_bit64 array_expr_build_subscript(IrBuilder *ib, ls_bit64 ast_id){
                     ir_emit_binary(ib, ib.current_func, IR_MUL, ov, iv, sv);
                     ls_bit64 av = ir_new_vreg(ib, ib.current_func);
                     ir_emit_binary(ib, ib.current_func, IR_ADD, av, gb, ov);
-                    ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-                    ir_emit_load(ib, ib.current_func, dst, av);
-                    return dst;
+                    ls_bit64 dst__2 = ir_new_vreg(ib, ib.current_func);
+                    ir_emit_load(ib, ib.current_func, dst__2, av);
+                    return dst__2;
                 };
             };
         };
@@ -4186,9 +4331,9 @@ ls_bit64 array_expr_build_subscript(IrBuilder *ib, ls_bit64 ast_id){
         ir_emit_binary(ib, ib.current_func, IR_MUL, off_v, idx_v, es_v);
         ls_bit64 addr_v = ir_new_vreg(ib, ib.current_func);
         ir_emit_binary(ib, ib.current_func, IR_ADD, addr_v, base_vreg, off_v);
-        ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-        ir_emit_load_width(ib, ib.current_func, dst, addr_v, elem_size);
-        return dst;
+        ls_bit64 dst__3 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_load_width(ib, ib.current_func, dst__3, addr_v, elem_size);
+        return dst__3;
     };
 
     // ===== 情况 A/B：数组下标（n_dims > 0）=====
@@ -4200,21 +4345,21 @@ ls_bit64 array_expr_build_subscript(IrBuilder *ib, ls_bit64 ast_id){
 
 
     // 下标求值
-    ls_bit64 idx_v = expr_build(ib, idx_id);
-    or (idx_v < 0) { return 0 - 1; };
+    ls_bit64 idx_v__2 = expr_build(ib, idx_id);
+    or (idx_v__2 < 0) { return 0 - 1; };
 
     // addr = base + i*8
     ls_bit64 eight = ir_new_vreg(ib, ib.current_func);
     ir_emit_mov_imm(ib, ib.current_func, eight, 8);
-    ls_bit64 off_v = ir_new_vreg(ib, ib.current_func);
-    ir_emit_binary(ib, ib.current_func, IR_MUL, off_v, idx_v, eight);
-    ls_bit64 addr_v = ir_new_vreg(ib, ib.current_func);
-    ir_emit_binary(ib, ib.current_func, IR_ADD, addr_v, base_vreg, off_v);
+    ls_bit64 off_v__2 = ir_new_vreg(ib, ib.current_func);
+    ir_emit_binary(ib, ib.current_func, IR_MUL, off_v__2, idx_v__2, eight);
+    ls_bit64 addr_v__2 = ir_new_vreg(ib, ib.current_func);
+    ir_emit_binary(ib, ib.current_func, IR_ADD, addr_v__2, base_vreg, off_v__2);
 
     // dst = LOAD(addr)
-    ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-    ir_emit_load(ib, ib.current_func, dst, addr_v);
-    return dst;
+    ls_bit64 dst__4 = ir_new_vreg(ib, ib.current_func);
+    ir_emit_load(ib, ib.current_func, dst__4, addr_v__2);
+    return dst__4;
 }
 
 TypeStr *array_expr_check_subscript(Sema *s, Parser *p, ls_bit64 id){
@@ -4309,12 +4454,12 @@ ls_bit64 array_set_dims(Parser *p, ls_bit64 id,
         i = i + 1;
     }
 
-    ls_bit64 *adims[] = p.ast_array_dims_start;
-    ls_bit64 *andims[] = p.ast_n_dims;
-    ls_bit64 *asz[] = p.ast_array_size;
-    adims[id] = block;
-    andims[id] = n_dims;
-    asz[id] = array_size;
+    ls_bit64 *adims__2[] = p.ast_array_dims_start;
+    ls_bit64 *andims__2[] = p.ast_n_dims;
+    ls_bit64 *asz__2[] = p.ast_array_size;
+    adims__2[id] = block;
+    andims__2[id] = n_dims;
+    asz__2[id] = array_size;
     return 0;
 }
 
@@ -4740,8 +4885,8 @@ ls_bit64 struct_parse_decl(Parser *p){
 
     tok_expect(p, TOK_LBRACE, "expected '{'", 10);
 
-    ls_bit64 sid = ast_new(p, AST_STRUCT_DECL, line, col);
-    ast_set_name(p, sid, name_ptr, name_len);
+    ls_bit64 sid__2 = ast_new(p, AST_STRUCT_DECL, line, col);
+    ast_set_name(p, sid__2, name_ptr, name_len);
     struct_typename_add(p, name_ptr, name_len);
 
 
@@ -4823,11 +4968,11 @@ ls_bit64 struct_parse_decl(Parser *p){
         ls_bit64 fid = ast_new(p, AST_VAR_DECL, fline, fcol);
         ast_set_name(p, fid, fptr, flen);
         ast_set_child1(p, fid, ftype);
-        ast_add_child(p, sid, fid);
+        ast_add_child(p, sid__2, fid);
     }
     tok_expect(p, TOK_RBRACE, "expected '}'", 10);
     or (tok_cur_kind(p) == TOK_SEMI) { tok_advance(p); };
-    return sid;
+    return sid__2;
 }
 
 ls_bit64 struct_typedef_check(Parser *p, SymTab *st, ls_bit64 d){
@@ -5189,8 +5334,8 @@ ls_bit64 func_build_default_ret(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid){
     IrFuncSoA *bf_fs = ib.funcs;
     // 兜底：函数体最后一条不是 RET 时补默认 return（对齐 C 版 func_build）
     ls_bit64 bf_fid = ib.current_func;
-    IrFuncSoA *bf_fs = ib.funcs;
-    ls_bit64 *bf_tl[] = bf_fs.tail;
+    IrFuncSoA *bf_fs__2 = ib.funcs;
+    ls_bit64 *bf_tl[] = bf_fs__2.tail;
     ls_bit64 bf_tail = bf_tl[bf_fid];
     ls_bit64 bf_need = 0;
     or (bf_tail == 0) {
@@ -5366,6 +5511,10 @@ ls_bit64 func_check_body(Sema *s, Parser *p, ls_bit64 d){
         }
     };
 
+    // ★ 形参全部登记完 → 把当前作用域标记为「函数体根作用域」。
+    //   唯一性检查从最内层往外查，查到根就停（不再看全局作用域）。
+    symtab_mark_func_body(s.st, s);
+
     // 拿返回类型
     ls_bit64 ret_node = ast_get_child3(p, d);
     TypeStr *fn_ret_ts = type_from_ast(p, s.st, ret_node);
@@ -5495,14 +5644,14 @@ ls_bit64 func_compute_sig_hash(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 name_ptr
     ls_bit64 pi = 0;
     ls_bit64 first = 1;
     loop (; pi < n ; ; ;) {
-        ls_bit64 c = ast_child(p, ast_id, pi);
-        or (ast_get_kind(p, c) == AST_PARAM) {
+        ls_bit64 c__2 = ast_child(p, ast_id, pi);
+        or (ast_get_kind(p, c__2) == AST_PARAM) {
             or (first == 0) {
                 h = h ^ 44;   // ','
                 h = h * 1099511628211;
             };
             first = 0;
-            ls_bit64 ptype = ast_get_child1(p, c);
+            ls_bit64 ptype = ast_get_child1(p, c__2);
             or (ptype != 0 && ast_get_kind(p, ptype) == AST_TYPE) {
                 ls_bit64 tn_ptr = ast_get_name_ptr(p, ptype);
                 ls_bit64 tn_len = ast_get_name_len(p, ptype);
@@ -5538,22 +5687,22 @@ ls_bit64 func_compute_sig_hash(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 name_ptr
     // 返回类型
     ls_bit64 ret_type = ast_get_child3(p, ast_id);
     or (ret_type != 0 && ast_get_kind(p, ret_type) == AST_TYPE) {
-        ls_bit64 tn_ptr = ast_get_name_ptr(p, ret_type);
-        ls_bit64 tn_len = ast_get_name_len(p, ret_type);
-        ls_bit64 ti = 0;
-        loop (; ti < tn_len ; ; ;) {
-            ls_bit64 tc = ls_char_at(tn_ptr, ti);
-            h = h ^ tc;
+        ls_bit64 tn_ptr__2 = ast_get_name_ptr(p, ret_type);
+        ls_bit64 tn_len__2 = ast_get_name_len(p, ret_type);
+        ls_bit64 ti__2 = 0;
+        loop (; ti__2 < tn_len__2 ; ; ;) {
+            ls_bit64 tc__2 = ls_char_at(tn_ptr__2, ti__2);
+            h = h ^ tc__2;
             h = h * 1099511628211;
-            ti = ti + 1;
+            ti__2 = ti__2 + 1;
         }
         ls_bit64 rf = ast_get_flags(p, ret_type);
-        ls_bit64 depth = rf & AST_FLAG_TYPE_PTR_DEPTH_MASK;
-        ls_bit64 di = 0;
-        loop (; di < depth ; ; ;) {
+        ls_bit64 depth__2 = rf & AST_FLAG_TYPE_PTR_DEPTH_MASK;
+        ls_bit64 di__2 = 0;
+        loop (; di__2 < depth__2 ; ; ;) {
             h = h ^ 42;
             h = h * 1099511628211;
-            di = di + 1;
+            di__2 = di__2 + 1;
         }
     };
 
@@ -6023,14 +6172,14 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
             or (i >= fmt_len) { i = fmt_len; loopStop; };
             ls_bit64 c2 = ls_char_at(fmt_ptr, i);
             or (c2 == 37) {   // '%%'
-                ls_bit64 str_v = ir_new_vreg(ib, ib.current_func);
-                ir_emit_str(ib, ib.current_func, str_v, "%", 1);
-                ir_emit_param(ib, ib.current_func, 0, str_v);
-                ls_bit64 len_v = ir_new_vreg(ib, ib.current_func);
-                ir_emit_mov_imm(ib, ib.current_func, len_v, 1);
-                ir_emit_param(ib, ib.current_func, 1, len_v);
-                ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-                ir_emit_call(ib, ib.current_func, dst, "ls_print_str", 12);
+                ls_bit64 str_v__2 = ir_new_vreg(ib, ib.current_func);
+                ir_emit_str(ib, ib.current_func, str_v__2, "%", 1);
+                ir_emit_param(ib, ib.current_func, 0, str_v__2);
+                ls_bit64 len_v__2 = ir_new_vreg(ib, ib.current_func);
+                ir_emit_mov_imm(ib, ib.current_func, len_v__2, 1);
+                ir_emit_param(ib, ib.current_func, 1, len_v__2);
+                ls_bit64 dst__2 = ir_new_vreg(ib, ib.current_func);
+                ir_emit_call(ib, ib.current_func, dst__2, "ls_print_str", 12);
                 // @ls_print_str(str_v, len_v);//契约自举优化
                 i = i + 1;
                 seg_start = i;
@@ -6046,8 +6195,8 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
                     ls_bit64 arg_v = expr_build(ib, arg_id);
                     or (arg_v < 0) { return 0 - 1; };
                     ir_emit_param(ib, ib.current_func, 0, arg_v);
-                    ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-                    ir_emit_call(ib, ib.current_func, dst, "ls_print_int", 12);
+                    ls_bit64 dst__3 = ir_new_vreg(ib, ib.current_func);
+                    ir_emit_call(ib, ib.current_func, dst__3, "ls_print_int", 12);
                     arg_idx = arg_idx + 1;
                     i = i + 1;
                     seg_start = i;
@@ -6058,12 +6207,12 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
                         ib.status = 1;
                         return 0 - 1;
                     };
-                    ls_bit64 arg_id = ast_child(p, ast_id, arg_idx);
-                    ls_bit64 arg_v = expr_build(ib, arg_id);
-                    or (arg_v < 0) { return 0 - 1; };
-                    ir_emit_param(ib, ib.current_func, 0, arg_v);
-                    ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-                    ir_emit_call(ib, ib.current_func, dst, "ls_print_hex", 12);
+                    ls_bit64 arg_id__2 = ast_child(p, ast_id, arg_idx);
+                    ls_bit64 arg_v__2 = expr_build(ib, arg_id__2);
+                    or (arg_v__2 < 0) { return 0 - 1; };
+                    ir_emit_param(ib, ib.current_func, 0, arg_v__2);
+                    ls_bit64 dst__4 = ir_new_vreg(ib, ib.current_func);
+                    ir_emit_call(ib, ib.current_func, dst__4, "ls_print_hex", 12);
                     arg_idx = arg_idx + 1;
                     i = i + 1;
                     seg_start = i;
@@ -6075,18 +6224,18 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
                         ib.status = 1;
                         return 0 - 1;
                     };
-                    ls_bit64 arg_id = ast_child(p, ast_id, arg_idx);
-                    ls_bit64 arg_v = expr_build(ib, arg_id);
-                    or (arg_v < 0) { return 0 - 1; };
+                    ls_bit64 arg_id__3 = ast_child(p, ast_id, arg_idx);
+                    ls_bit64 arg_v__3 = expr_build(ib, arg_id__3);
+                    or (arg_v__3 < 0) { return 0 - 1; };
                     // 调 ls_strlen(arg) 求长度
-                    ir_emit_param(ib, ib.current_func, 0, arg_v);
+                    ir_emit_param(ib, ib.current_func, 0, arg_v__3);
                     ls_bit64 len_dst = ir_new_vreg(ib, ib.current_func);
                     ir_emit_call(ib, ib.current_func, len_dst, "ls_strlen", 9);
                     // 调 ls_print_str(ptr, len)
-                    ir_emit_param(ib, ib.current_func, 0, arg_v);
+                    ir_emit_param(ib, ib.current_func, 0, arg_v__3);
                     ir_emit_param(ib, ib.current_func, 1, len_dst);
-                    ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-                    ir_emit_call(ib, ib.current_func, dst, "ls_print_str", 12);
+                    ls_bit64 dst__5 = ir_new_vreg(ib, ib.current_func);
+                    ir_emit_call(ib, ib.current_func, dst__5, "ls_print_str", 12);
                     arg_idx = arg_idx + 1;
                     i = i + 1;
                     seg_start = i;
@@ -6105,15 +6254,15 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
 
     // 输出尾部片段
     or (i > seg_start) {
-        ls_bit64 seg_len = i - seg_start;
-        ls_bit64 str_v = ir_new_vreg(ib, ib.current_func);
-        ir_emit_str(ib, ib.current_func, str_v, fmt_ptr + seg_start, seg_len);
-        ir_emit_param(ib, ib.current_func, 0, str_v);
-        ls_bit64 len_v = ir_new_vreg(ib, ib.current_func);
-        ir_emit_mov_imm(ib, ib.current_func, len_v, seg_len);
-        ir_emit_param(ib, ib.current_func, 1, len_v);
-        ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
-        ir_emit_call(ib, ib.current_func, dst, "ls_print_str", 12);
+        ls_bit64 seg_len__2 = i - seg_start;
+        ls_bit64 str_v__3 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_str(ib, ib.current_func, str_v__3, fmt_ptr + seg_start, seg_len__2);
+        ir_emit_param(ib, ib.current_func, 0, str_v__3);
+        ls_bit64 len_v__3 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_mov_imm(ib, ib.current_func, len_v__3, seg_len__2);
+        ir_emit_param(ib, ib.current_func, 1, len_v__3);
+        ls_bit64 dst__6 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_call(ib, ib.current_func, dst__6, "ls_print_str", 12);
         // @ls_print_str(str_v, len_v);//契约自举优化
     };
 
@@ -6193,9 +6342,9 @@ TypeStr *func_expr_check_call(Sema *s, Parser *p, ls_bit64 id){
     ls_bit64 iat = 0;
     loop (; ipt < n_fn_params && iat < n_args ; ; ;) {
         // ★ 跨模块修复：形参节点属于 fp，实参属于 p
-        ls_bit64 c = ast_child(fp, fn_node, ipt);
-        or (ast_get_kind(fp, c) == AST_PARAM) {
-            ls_bit64 ptype_node = ast_get_child1(fp, c);
+        ls_bit64 c__2 = ast_child(fp, fn_node, ipt);
+        or (ast_get_kind(fp, c__2) == AST_PARAM) {
+            ls_bit64 ptype_node = ast_get_child1(fp, c__2);
             TypeStr *param_ts = type_from_ast(fp, tab, ptype_node);
 
             ls_bit64 arg_node = ast_child(p, id, iat * args_stride + (args_stride - 1));
@@ -6221,23 +6370,23 @@ TypeStr *func_expr_check_call(Sema *s, Parser *p, ls_bit64 id){
     ls_bit64 ia = 0;
     loop (; ipa < n_fn_params && ia < 64 ; ; ;) {
         // ★ 跨模块修复：形参名取自声明方 fp
-        ls_bit64 c = ast_child(fp, fn_node, ipa);
-        or (ast_get_kind(fp, c) == AST_PARAM) {
-            ls_bit64 pn_ptr = ast_get_name_ptr(fp, c);
-            ls_bit64 pn_len = ast_get_name_len(fp, c);
+        ls_bit64 c__3 = ast_child(fp, fn_node, ipa);
+        or (ast_get_kind(fp, c__3) == AST_PARAM) {
+            ls_bit64 pn_ptr = ast_get_name_ptr(fp, c__3);
+            ls_bit64 pn_len = ast_get_name_len(fp, c__3);
             ls_bit64 *pnl = param_name_lens;
             ls_bit64 *pn  = param_names;
             pn[ia]  = pn_ptr;
             pnl[ia] = pn_len;
 
-            ls_bit64 arg_node = ast_child(p, id, ia * args_stride + (args_stride - 1));
+            ls_bit64 arg_node__2 = ast_child(p, id, ia * args_stride + (args_stride - 1));
             ls_bit64 *av = arg_vals;
             ls_bit64 *ac = arg_consts;
             ls_bit64 *pv = param_vals;
-            ls_bit64 arg_kind = ast_get_kind(p, arg_node);
+            ls_bit64 arg_kind = ast_get_kind(p, arg_node__2);
             or (arg_kind == AST_INT_LIT) {
                 av[ia] = 1;
-                ac[ia] = ast_get_int(p, arg_node);
+                ac[ia] = ast_get_int(p, arg_node__2);
                 pv[ia] = ac[ia];
             };
             or (arg_kind != AST_INT_LIT) {
@@ -6612,9 +6761,9 @@ ls_bit64 func_scan_traversal_targets(Parser *p, ls_bit64 id){
         ls_bit64 ex = ast_get_child1(p, id);
         or (ex != 0 && ast_get_kind(p, ex) == AST_CALL) {
             or (func_call_args_plain(p, ex) == 1) {
-                ls_bit64 callee = ast_get_child1(p, ex);
-                or (callee != 0 && ast_get_kind(p, callee) == AST_IDENT) {
-                    func_traversal_add(ast_get_name_ptr(p, callee), ast_get_name_len(p, callee));
+                ls_bit64 callee__2 = ast_get_child1(p, ex);
+                or (callee__2 != 0 && ast_get_kind(p, callee__2) == AST_IDENT) {
+                    func_traversal_add(ast_get_name_ptr(p, callee__2), ast_get_name_len(p, callee__2));
                 };
             };
         };
@@ -6820,18 +6969,18 @@ ls_bit64 expr_build_ident(IrBuilder *ib, ls_bit64 ast_id){
         return v;
     };
     or (util_str_eq(name_ptr, name_len, "LS_FALSE", 8) == 1) {
-       ls_bit64 v = ir_new_vreg(ib, ib.current_func);
-        ir_emit_mov_imm(ib, ib.current_func, v, 0);
-        return v;
+       ls_bit64 v__2 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_mov_imm(ib, ib.current_func, v__2, 0);
+        return v__2;
     };
     or (util_str_eq(name_ptr, name_len, "LS_UNKNOWN", 10) == 1) {
-       ls_bit64 v = ir_new_vreg(ib, ib.current_func);
-        ir_emit_mov_imm(ib, ib.current_func, v, 0 - 1);
-        return v;
+       ls_bit64 v__3 = ir_new_vreg(ib, ib.current_func);
+        ir_emit_mov_imm(ib, ib.current_func, v__3, 0 - 1);
+        return v__3;
     };
     // 先查局部变量（var_map）
-    ls_bit64_symbol v = var_lookup(ib, name_ptr, name_len);
-    or (v >= 0) { return (ls_bit64)v; };
+    ls_bit64_symbol v__4 = var_lookup(ib, name_ptr, name_len);
+    or (v__4 >= 0) { return (ls_bit64)v__4; };
 
     // 再查 SymTab（模块级 const / enum 值 / 变量）
     SymTab *st = ib.st;
@@ -6992,10 +7141,10 @@ ls_bit64 expr_check_s31(Sema *s, Parser *p, ls_bit64 id){
         ls_bit64 j = symtab_lookup(tab, name_ptr, name_len);
         or (j >= tab.n_syms)  {
             // 报错：check_ident 未定义 'x'
-            ls_bit64 line = ast_get_line(p, id);
-            ls_bit64 col = ast_get_col(p, id);
+            ls_bit64 line__2 = ast_get_line(p, id);
+            ls_bit64 col__2 = ast_get_col(p, id);
             ErrMsg *msg = err_make_msg(p, "check_ident 未定义 '", 23, name_ptr, name_len, "'", 1);
-            err_sema_add(s, line, col, msg.ptr, msg.len);
+            err_sema_add(s, line__2, col__2, msg.ptr, msg.len);
             return 0;
         };
         return 0;
@@ -7633,13 +7782,13 @@ ls_bit64 expr_parse_postfix(Parser *p){
             e = mid;
         };
         or (k == TOK_LBRACKET) {   /* [ */
-            ls_bit64 line = tok_cur_line(p);
-            ls_bit64 col = tok_cur_col(p);
+            ls_bit64 line__2 = tok_cur_line(p);
+            ls_bit64 col__2 = tok_cur_col(p);
             tok_advance(p);
             ls_bit64 idx = expr_parse(p);
             or (idx == 0) { return 0; };
             tok_expect(p, TOK_RBRACKET, "expected ']'", 10);
-            ls_bit64 sid = ast_new(p, AST_ARRAY_SUBSCRIPT, line, col);
+            ls_bit64 sid = ast_new(p, AST_ARRAY_SUBSCRIPT, line__2, col__2);
             ast_set_child1(p, sid, e);
             ast_set_child2(p, sid, idx);
             e = sid;
@@ -7683,14 +7832,14 @@ ls_bit64 expr_parse_primary(Parser *p){
     };
 
     or (k == TOK_FLOAT_LIT) {
-        ls_bit64 line = tok_cur_line(p);
-        ls_bit64 col = tok_cur_col(p);
-        ls_bit64 sptr = tok_cur_str_ptr(p);
-        ls_bit64 slen = tok_cur_str_len(p);
+        ls_bit64 line__2 = tok_cur_line(p);
+        ls_bit64 col__2 = tok_cur_col(p);
+        ls_bit64 sptr__2 = tok_cur_str_ptr(p);
+        ls_bit64 slen__2 = tok_cur_str_len(p);
         tok_advance(p);
-        ls_bit64 nid = ast_new(p, AST_FLOAT_LIT, line, col);
-        ast_set_name(p, nid, sptr, slen);
-        return nid;
+        ls_bit64 nid__2 = ast_new(p, AST_FLOAT_LIT, line__2, col__2);
+        ast_set_name(p, nid__2, sptr__2, slen__2);
+        return nid__2;
     };
 
     or (k == TOK_IDENT) {
@@ -7739,14 +7888,14 @@ ls_bit64 expr_parse_primary(Parser *p){
 
             ls_bit64 operand = expr_parse_unary(p);
             or (operand == 0) { return 0; };
-            ls_bit64 nid = ast_new(p, AST_CAST, cline, ccol);
+            ls_bit64 nid__3 = ast_new(p, AST_CAST, cline, ccol);
             ls_bit64 np[] = p.ast_name_ptr;
             ls_bit64 nl[] = p.ast_name_len;
-            np[nid] = tptr2;
-            nl[nid] = tlen2;
-            ast_set_int(p, nid, cast_is_ptr);
-            ast_set_child1(p, nid, operand);
-            return nid;
+            np[nid__3] = tptr2;
+            nl[nid__3] = tlen2;
+            ast_set_int(p, nid__3, cast_is_ptr);
+            ast_set_child1(p, nid__3, operand);
+            return nid__3;
         };
 
         tok_advance(p);
@@ -7803,52 +7952,52 @@ ls_bit64 expr_parse_unary(Parser *p){
 
     /* 逻辑非 !x */
     or (k == TOK_NOT) {
-        ls_bit64 line = tok_cur_line(p);
-        ls_bit64 col = tok_cur_col(p);
+        ls_bit64 line__2 = tok_cur_line(p);
+        ls_bit64 col__2 = tok_cur_col(p);
         tok_advance(p);
-        ls_bit64 operand = expr_parse_unary(p);
-        or (operand == 0) { return 0; };
-        ls_bit64 nid = ast_new(p, AST_UNARY, line, col);
-        ast_set_op(p, nid, AST_OP_LNOT);
-        ast_set_child1(p, nid, operand);
-        return nid;
+        ls_bit64 operand__2 = expr_parse_unary(p);
+        or (operand__2 == 0) { return 0; };
+        ls_bit64 nid__2 = ast_new(p, AST_UNARY, line__2, col__2);
+        ast_set_op(p, nid__2, AST_OP_LNOT);
+        ast_set_child1(p, nid__2, operand__2);
+        return nid__2;
     };
 
     /* 按位取反 ~x */
     or (k == TOK_TILDE) {
-        ls_bit64 line = tok_cur_line(p);
-        ls_bit64 col = tok_cur_col(p);
+        ls_bit64 line__3 = tok_cur_line(p);
+        ls_bit64 col__3 = tok_cur_col(p);
         tok_advance(p);
-        ls_bit64 operand = expr_parse_unary(p);
-        or (operand == 0) { return 0; };
-        ls_bit64 nid = ast_new(p, AST_UNARY, line, col);
-        ast_set_op(p, nid, AST_OP_NOT);
-        ast_set_child1(p, nid, operand);
-        return nid;
+        ls_bit64 operand__3 = expr_parse_unary(p);
+        or (operand__3 == 0) { return 0; };
+        ls_bit64 nid__3 = ast_new(p, AST_UNARY, line__3, col__3);
+        ast_set_op(p, nid__3, AST_OP_NOT);
+        ast_set_child1(p, nid__3, operand__3);
+        return nid__3;
     };
 
     /* 解引用 *p：* 后必须紧贴变量名 */
     or (k == TOK_STAR) {
-        ls_bit64 line = tok_cur_line(p);
-        ls_bit64 col = tok_cur_col(p);
+        ls_bit64 line__4 = tok_cur_line(p);
+        ls_bit64 col__4 = tok_cur_col(p);
         tok_advance(p);
-        ls_bit64 operand = expr_parse_unary(p);
-        or (operand == 0) { return 0; };
-        ls_bit64 nid = ast_new(p, AST_DEREF, line, col);
-        ast_set_child1(p, nid, operand);
-        return nid;
+        ls_bit64 operand__4 = expr_parse_unary(p);
+        or (operand__4 == 0) { return 0; };
+        ls_bit64 nid__4 = ast_new(p, AST_DEREF, line__4, col__4);
+        ast_set_child1(p, nid__4, operand__4);
+        return nid__4;
     };
 
     /* 取地址 &x */
     or (k == TOK_AMP) {
-        ls_bit64 line = tok_cur_line(p);
-        ls_bit64 col = tok_cur_col(p);
+        ls_bit64 line__5 = tok_cur_line(p);
+        ls_bit64 col__5 = tok_cur_col(p);
         tok_advance(p);
-        ls_bit64 operand = expr_parse_unary(p);
-        or (operand == 0) { return 0; };
-        ls_bit64 nid = ast_new(p, AST_ADDR, line, col);
-        ast_set_child1(p, nid, operand);
-        return nid;
+        ls_bit64 operand__5 = expr_parse_unary(p);
+        or (operand__5 == 0) { return 0; };
+        ls_bit64 nid__5 = ast_new(p, AST_ADDR, line__5, col__5);
+        ast_set_child1(p, nid__5, operand__5);
+        return nid__5;
     };
 
     return expr_parse_postfix(p);
@@ -7916,10 +8065,10 @@ ls_bit64 expr_to_str_buf(Parser *p, ls_bit64 ast_id, ls_bit64 sb){
     }
     or (kind == AST_UNARY) {
         util_strbuf_append(sb, "(", 1);
-        ls_bit64 op = ast_get_op(p, ast_id);
-        ls_bit64 op_ptr = operator_name_ptr(op);
-        ls_bit64 op_len = operator_name_len(op);
-        util_strbuf_append(sb, op_ptr, op_len);
+        ls_bit64 op__2 = ast_get_op(p, ast_id);
+        ls_bit64 op_ptr__2 = operator_name_ptr(op__2);
+        ls_bit64 op_len__2 = operator_name_len(op__2);
+        util_strbuf_append(sb, op_ptr__2, op_len__2);
         ls_bit64 operand = ast_get_child1(p, ast_id);
         expr_to_str_buf(p, operand, sb);
         util_strbuf_append(sb, ")", 1);
@@ -7970,14 +8119,14 @@ ls_bit64 expr_to_str_buf(Parser *p, ls_bit64 ast_id, ls_bit64 sb){
     }
     or (kind == AST_ADDR) {
         util_strbuf_append(sb, "&", 1);
-        ls_bit64 operand = ast_get_child1(p, ast_id);
-        expr_to_str_buf(p, operand, sb);
+        ls_bit64 operand__2 = ast_get_child1(p, ast_id);
+        expr_to_str_buf(p, operand__2, sb);
         return 0;
     }
     or (kind == AST_DEREF) {
         util_strbuf_append(sb, "*", 1);
-        ls_bit64 operand = ast_get_child1(p, ast_id);
-        expr_to_str_buf(p, operand, sb);
+        ls_bit64 operand__3 = ast_get_child1(p, ast_id);
+        expr_to_str_buf(p, operand__3, sb);
         return 0;
     };
 
@@ -8037,8 +8186,8 @@ ls_bit64 operator_fold_const_expr(Sema *s, Parser *p, ls_bit64 id, EvalCtx *ctx,
         loop (; i < np ; ; ;) {
             or (plens[i] == name_len) {
                 or (util_str_eq(pnames[i], name_len, name_ptr, name_len) == 1) {
-                    ls_bit64 *ov = out_val;
-                    ov[0] = pvals[i];
+                    ls_bit64 *ov__2 = out_val;
+                    ov__2[0] = pvals[i];
                     return 1;
                 };
             };
@@ -8054,12 +8203,12 @@ ls_bit64 operator_fold_const_expr(Sema *s, Parser *p, ls_bit64 id, EvalCtx *ctx,
         or (operator_fold_const_expr(s, p, operand_id, ctx, &v) != 1) {
             return 0;
         };
-        ls_bit64 *ov = out_val;
-        or (op == AST_OP_NEG)  { ov[0] = -v; return 1; };
-        or (op == AST_OP_NOT) { ov[0] = ~v; return 1; };
+        ls_bit64 *ov__3 = out_val;
+        or (op == AST_OP_NEG)  { ov__3[0] = -v; return 1; };
+        or (op == AST_OP_NOT) { ov__3[0] = ~v; return 1; };
         or (op == AST_OP_LNOT) {
-            or (v == 0) { ov[0] = 1; };
-            or (v != 0) { ov[0] = 0; };
+            or (v == 0) { ov__3[0] = 1; };
+            or (v != 0) { ov__3[0] = 0; };
             return 1;
         };
         return 0;
@@ -8068,30 +8217,30 @@ ls_bit64 operator_fold_const_expr(Sema *s, Parser *p, ls_bit64 id, EvalCtx *ctx,
     or (k == AST_BINARY) {
         ls_bit64 lhs_id = ast_get_child1(p, id);
         ls_bit64 rhs_id = ast_get_child2(p, id);
-        ls_bit64 op = ast_get_op(p, id);
+        ls_bit64 op__2 = ast_get_op(p, id);
         ls_bit64 l = 0;
         ls_bit64 r = 0;
         or (operator_fold_const_expr(s, p, lhs_id, ctx, &l) != 1) { return 0; };
         or (operator_fold_const_expr(s, p, rhs_id, ctx, &r) != 1) { return 0; };
-        ls_bit64 *ov = out_val;
-        or (op == AST_OP_ADD)  { ov[0] = l + r; return 1; };
-        or (op == AST_OP_SUB)  { ov[0] = l - r; return 1; };
-        or (op == AST_OP_MUL)  { ov[0] = l * r; return 1; };
-        or (op == AST_OP_DIV)  { or (r == 0) { return 0; }; ov[0] = l / r; return 1; };
-        or (op == AST_OP_MOD)  { or (r == 0) { return 0; }; ov[0] = l % r; return 1; };
-        or (op == AST_OP_AND)  { ov[0] = l & r; return 1; };
-        or (op == AST_OP_OR)  { ov[0] = l | r; return 1; };
-        or (op == AST_OP_XOR)  { ov[0] = l ^ r; return 1; };
-        or (op == AST_OP_SHL) { ov[0] = l << r; return 1; };
-        or (op == AST_OP_SHR) { ov[0] = l >> r; return 1; };
-        or (op == AST_OP_LAND) { or (l != 0 && r != 0) { ov[0] = 1; } or (l == 0 || r == 0) { ov[0] = 0; }; return 1; };
-        or (op == AST_OP_LOR) { or (l != 0 || r != 0) { ov[0] = 1; } or (l == 0 && r == 0) { ov[0] = 0; }; return 1; };
-        or (op == AST_OP_EQ) { or (l == r) { ov[0] = 1; } or (l != r) { ov[0] = 0; }; return 1; };
-        or (op == AST_OP_NE) { or (l != r) { ov[0] = 1; } or (l == r) { ov[0] = 0; }; return 1; };
-        or (op == AST_OP_LT) { or (l < r)  { ov[0] = 1; } or (l >= r) { ov[0] = 0; }; return 1; };
-        or (op == AST_OP_GT) { or (l > r)  { ov[0] = 1; } or (l <= r) { ov[0] = 0; }; return 1; };
-        or (op == AST_OP_LE) { or (l <= r) { ov[0] = 1; } or (l > r)  { ov[0] = 0; }; return 1; };
-        or (op == AST_OP_GE) { or (l >= r) { ov[0] = 1; } or (l < r)  { ov[0] = 0; }; return 1; };
+        ls_bit64 *ov__4 = out_val;
+        or (op__2 == AST_OP_ADD)  { ov__4[0] = l + r; return 1; };
+        or (op__2 == AST_OP_SUB)  { ov__4[0] = l - r; return 1; };
+        or (op__2 == AST_OP_MUL)  { ov__4[0] = l * r; return 1; };
+        or (op__2 == AST_OP_DIV)  { or (r == 0) { return 0; }; ov__4[0] = l / r; return 1; };
+        or (op__2 == AST_OP_MOD)  { or (r == 0) { return 0; }; ov__4[0] = l % r; return 1; };
+        or (op__2 == AST_OP_AND)  { ov__4[0] = l & r; return 1; };
+        or (op__2 == AST_OP_OR)  { ov__4[0] = l | r; return 1; };
+        or (op__2 == AST_OP_XOR)  { ov__4[0] = l ^ r; return 1; };
+        or (op__2 == AST_OP_SHL) { ov__4[0] = l << r; return 1; };
+        or (op__2 == AST_OP_SHR) { ov__4[0] = l >> r; return 1; };
+        or (op__2 == AST_OP_LAND) { or (l != 0 && r != 0) { ov__4[0] = 1; } or (l == 0 || r == 0) { ov__4[0] = 0; }; return 1; };
+        or (op__2 == AST_OP_LOR) { or (l != 0 || r != 0) { ov__4[0] = 1; } or (l == 0 && r == 0) { ov__4[0] = 0; }; return 1; };
+        or (op__2 == AST_OP_EQ) { or (l == r) { ov__4[0] = 1; } or (l != r) { ov__4[0] = 0; }; return 1; };
+        or (op__2 == AST_OP_NE) { or (l != r) { ov__4[0] = 1; } or (l == r) { ov__4[0] = 0; }; return 1; };
+        or (op__2 == AST_OP_LT) { or (l < r)  { ov__4[0] = 1; } or (l >= r) { ov__4[0] = 0; }; return 1; };
+        or (op__2 == AST_OP_GT) { or (l > r)  { ov__4[0] = 1; } or (l <= r) { ov__4[0] = 0; }; return 1; };
+        or (op__2 == AST_OP_LE) { or (l <= r) { ov__4[0] = 1; } or (l > r)  { ov__4[0] = 0; }; return 1; };
+        or (op__2 == AST_OP_GE) { or (l >= r) { ov__4[0] = 1; } or (l < r)  { ov__4[0] = 0; }; return 1; };
         return 0;
     };
 
@@ -8139,51 +8288,51 @@ ls_bit64 operator_fold_const_int(Parser *p, ls_bit64 ast_id, ls_bit64 *out){
         or (operator_fold_const_int(p, lhs, &a) == 0) { return 0; };
         or (operator_fold_const_int(p, rhs, &b) == 0) { return 0; };
 
-        ls_bit64 op = ast_get_op(p, ast_id);
-        or (op == AST_OP_ADD) { *out = a + b; return 1; }
-        or (op == AST_OP_SUB) { *out = a - b; return 1; }
-        or (op == AST_OP_MUL) { *out = a * b; return 1; }
-        or (op == AST_OP_DIV) {
+        ls_bit64 op__2 = ast_get_op(p, ast_id);
+        or (op__2 == AST_OP_ADD) { *out = a + b; return 1; }
+        or (op__2 == AST_OP_SUB) { *out = a - b; return 1; }
+        or (op__2 == AST_OP_MUL) { *out = a * b; return 1; }
+        or (op__2 == AST_OP_DIV) {
             or (b == 0) { return 0; };
             *out = a / b;
             return 1;
         }
-        or (op == AST_OP_MOD) {
+        or (op__2 == AST_OP_MOD) {
             or (b == 0) { return 0; };
             *out = a % b;
             return 1;
         }
-        or (op == AST_OP_AND) { *out = a & b; return 1; }
-        or (op == AST_OP_OR)  { *out = a | b; return 1; }
-        or (op == AST_OP_XOR) { *out = a ^ b; return 1; }
-        or (op == AST_OP_SHL) { *out = a << b; return 1; }
-        or (op == AST_OP_SHR) { *out = a >> b; return 1; }
-        or (op == AST_OP_EQ) {
+        or (op__2 == AST_OP_AND) { *out = a & b; return 1; }
+        or (op__2 == AST_OP_OR)  { *out = a | b; return 1; }
+        or (op__2 == AST_OP_XOR) { *out = a ^ b; return 1; }
+        or (op__2 == AST_OP_SHL) { *out = a << b; return 1; }
+        or (op__2 == AST_OP_SHR) { *out = a >> b; return 1; }
+        or (op__2 == AST_OP_EQ) {
             or (a == b) { *out = 1; return 1; };
             *out = 0;
             return 1;
         }
-        or (op == AST_OP_NE) {
+        or (op__2 == AST_OP_NE) {
             or (a != b) { *out = 1; return 1; };
             *out = 0;
             return 1;
         }
-        or (op == AST_OP_LT) {
+        or (op__2 == AST_OP_LT) {
             or (a < b) { *out = 1; return 1; };
             *out = 0;
             return 1;
         }
-        or (op == AST_OP_GT) {
+        or (op__2 == AST_OP_GT) {
             or (a > b) { *out = 1; return 1; };
             *out = 0;
             return 1;
         }
-        or (op == AST_OP_LE) {
+        or (op__2 == AST_OP_LE) {
             or (a <= b) { *out = 1; return 1; };
             *out = 0;
             return 1;
         }
-        or (op == AST_OP_GE) {
+        or (op__2 == AST_OP_GE) {
             or (a >= b) { *out = 1; return 1; };
             *out = 0;
             return 1;
@@ -8709,25 +8858,25 @@ ls_bit64 control_body_has_return(Parser *p, ls_bit64 node){
         return 0;
     };
     or (kind == AST_FOR) {
-        ls_bit64 n = ast_child_count(p, node);
-        ls_bit64 i = 0;
-        ls_bit64 hit = 0;
-        loop (; i < n ; ; ;) {
-            or (hit == 0 && control_body_has_return(p, ast_child(p, node, i)) == 1) { hit = 1; };
-            i = i + 1;
+        ls_bit64 n__2 = ast_child_count(p, node);
+        ls_bit64 i__2 = 0;
+        ls_bit64 hit__2 = 0;
+        loop (; i__2 < n__2 ; ; ;) {
+            or (hit__2 == 0 && control_body_has_return(p, ast_child(p, node, i__2)) == 1) { hit__2 = 1; };
+            i__2 = i__2 + 1;
         }
-        or (hit == 1) { return 1; };
+        or (hit__2 == 1) { return 1; };
         return 0;
     };
     or (kind == AST_OR_CHAIN) {
-        ls_bit64 n = ast_child_count(p, node);
-        ls_bit64 i = 0;
-        ls_bit64 hit = 0;
-        loop (; i < n ; ; ;) {
-            or (hit == 0 && control_body_has_return(p, ast_child(p, node, i)) == 1) { hit = 1; };
-            i = i + 1;
+        ls_bit64 n__3 = ast_child_count(p, node);
+        ls_bit64 i__3 = 0;
+        ls_bit64 hit__3 = 0;
+        loop (; i__3 < n__3 ; ; ;) {
+            or (hit__3 == 0 && control_body_has_return(p, ast_child(p, node, i__3)) == 1) { hit__3 = 1; };
+            i__3 = i__3 + 1;
         }
-        or (hit == 1) { return 1; };
+        or (hit__3 == 1) { return 1; };
         return 0;
     };
     // OR_BRANCH：child1 = cond，child2 = body。C 侧只扫 body，这里同样只看 body。
@@ -8971,8 +9120,8 @@ ls_bit64 control_build_or_chain_switch(IrBuilder *ib, ls_bit64 ast_id){
 
     i = 0;
     loop (; i < n ; ; ;) {
-        ls_bit64 bi = ast_child(p, ast_id, i);
-        ls_bit64 ki = ast_get_int(p, ast_get_child2(p, ast_get_child1(p, bi)));
+        ls_bit64 bi__2 = ast_child(p, ast_id, i);
+        ls_bit64 ki__2 = ast_get_int(p, ast_get_child2(p, ast_get_child1(p, bi__2)));
         ls_bit64 case_idx = ir_emit(ib, ib.current_func, IR_CASE);
         ls_bit64 *imm_arr[] = is.imm;
         ls_bit64 *lp_arr[] = is.label_ptr;
@@ -8980,7 +9129,7 @@ ls_bit64 control_build_or_chain_switch(IrBuilder *ib, ls_bit64 ast_id){
         imm_arr[case_idx] = body_labels[i];
         ls_mem *buf = ls_alloc(32);
         ls_bit64 *bp[] = buf;
-        ls_bit64 len = control_switch_int_to_dec(bp, 32, ki);
+        ls_bit64 len = control_switch_int_to_dec(bp, 32, ki__2);
         lp_arr[case_idx] = buf;
         ll_arr[case_idx] = len;
         i = i + 1;
@@ -8998,8 +9147,8 @@ ls_bit64 control_build_or_chain_switch(IrBuilder *ib, ls_bit64 ast_id){
 
     i = 0;
     loop (; i < n ; ; ;) {
-        ls_bit64 bi = ast_child(p, ast_id, i);
-        ls_bit64 body_id = ast_get_child2(p, bi);
+        ls_bit64 bi__3 = ast_child(p, ast_id, i);
+        ls_bit64 body_id = ast_get_child2(p, bi__3);
         ir_emit_label(ib, ib.current_func, body_labels[i]);
         or (body_id != 0) { control_build_stmt(ib, body_id); };
         ir_emit_jump(ib, ib.current_func, l_end);
@@ -9175,9 +9324,9 @@ ls_bit64 control_check_block(Sema *s, Parser *p, ls_bit64 blk,TypeStr *fn_ret_ts
                                     "orNext 和 loopStop 不能同时出现在同一个 or 块中", msg_len);
                     };
                     or (has_stop_or == 1 && has_return == 1) {
-                        ls_bit64 msg_len = ls_strlen("orNext 和 return 不能同时出现在同一个 or 块中");
+                        ls_bit64 msg_len__2 = ls_strlen("orNext 和 return 不能同时出现在同一个 or 块中");
                         err_sema_add(s, ast_get_line(p, branch), ast_get_col(p, branch),
-                                    "orNext 和 return 不能同时出现在同一个 or 块中", msg_len);
+                                    "orNext 和 return 不能同时出现在同一个 or 块中", msg_len__2);
                     };
                 };
 
@@ -9363,15 +9512,15 @@ ls_bit64 control_or_chain_body_has_stop_or(Parser *p, ls_bit64 body){
         return control_or_chain_body_has_stop_or(p, ast_get_child3(p, body));
     };
     or (k == AST_OR_CHAIN) {
-        ls_bit64 n = ast_child_count(p, body);
-        ls_bit64 i = 0;
+        ls_bit64 n__2 = ast_child_count(p, body);
+        ls_bit64 i__2 = 0;
         ls_bit64 b = 0;
-        loop (; i < n ; ; ;) {
-            b = ast_child(p, body, i);
+        loop (; i__2 < n__2 ; ; ;) {
+            b = ast_child(p, body, i__2);
             or (b != 0) {
                 or (control_or_chain_body_has_stop_or(p, ast_get_child2(p, b)) == 1) { return 1; };
             };
-            i = i + 1;
+            i__2 = i__2 + 1;
         }
         return 0;
     };
@@ -9427,12 +9576,12 @@ ls_bit64 control_or_chain_mark_dispatch(Parser *p, ls_bit64 chain){
     ls_bit64 unreachable = 0;
     i = 0;
     loop (; i < n ; ; ;) {
-        ls_bit64 b = ast_child(p, chain, i);
-        or (b != 0) {
+        ls_bit64 b__2 = ast_child(p, chain, i);
+        or (b__2 != 0) {
             or (unreachable == 1) {
-                ast_set_flags(p, b, ast_get_flags(p, b) + AST_FLAG_OR_DEAD);
+                ast_set_flags(p, b__2, ast_get_flags(p, b__2) + AST_FLAG_OR_DEAD);
             };
-            or (control_or_chain_body_is_terminal(p, ast_get_child2(p, b)) == 1) {
+            or (control_or_chain_body_is_terminal(p, ast_get_child2(p, b__2)) == 1) {
                 unreachable = 1;
             };
         };
@@ -9533,19 +9682,19 @@ ls_bit64 control_parse_for(Parser *p)
     };
         or (tok_cur_kind(p) != TOK_SEMI) {
         // ===== v2.0 hint msgs（sync_v2_hint_msgs.py）=====
-        ls_bit64 hs_len = 277;
-        ls_mem *hs_mb = ls_ar_alloc_t(hs_len + 1);
-        ls_bit64 hs_p = hs_mb;
-        ls_memcpy(hs_p + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
-        ls_memcpy(hs_p + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
-        ls_memcpy(hs_p + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
-        ls_memcpy(hs_p + 165, "示例：", 10);
-        ls_memcpy(hs_p + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
-        ls_memcpy(hs_p + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
-        ls_memcpy(hs_p + 277, "", 1);
+        ls_bit64 hs_len__2 = 277;
+        ls_mem *hs_mb = ls_ar_alloc_t(hs_len__2 + 1);
+        ls_bit64 hs_p__2 = hs_mb;
+        ls_memcpy(hs_p__2 + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
+        ls_memcpy(hs_p__2 + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
+        ls_memcpy(hs_p__2 + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
+        ls_memcpy(hs_p__2 + 165, "示例：", 10);
+        ls_memcpy(hs_p__2 + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
+        ls_memcpy(hs_p__2 + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
+        ls_memcpy(hs_p__2 + 277, "", 1);
         err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
                       "loop 括号内分号数不对", 29,
-                      hs_p, hs_len);
+                      hs_p__2, hs_len__2);
         return 0;
     };
     tok_advance(p);
@@ -9559,19 +9708,19 @@ ls_bit64 control_parse_for(Parser *p)
     };
         or (tok_cur_kind(p) != TOK_SEMI) {
         // ===== v2.0 hint msgs（sync_v2_hint_msgs.py）=====
-        ls_bit64 hs_len = 277;
-        ls_mem *hs_mb = ls_ar_alloc_t(hs_len + 1);
-        ls_bit64 hs_p = hs_mb;
-        ls_memcpy(hs_p + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
-        ls_memcpy(hs_p + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
-        ls_memcpy(hs_p + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
-        ls_memcpy(hs_p + 165, "示例：", 10);
-        ls_memcpy(hs_p + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
-        ls_memcpy(hs_p + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
-        ls_memcpy(hs_p + 277, "", 1);
+        ls_bit64 hs_len__3 = 277;
+        ls_mem *hs_mb__2 = ls_ar_alloc_t(hs_len__3 + 1);
+        ls_bit64 hs_p__3 = hs_mb__2;
+        ls_memcpy(hs_p__3 + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
+        ls_memcpy(hs_p__3 + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
+        ls_memcpy(hs_p__3 + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
+        ls_memcpy(hs_p__3 + 165, "示例：", 10);
+        ls_memcpy(hs_p__3 + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
+        ls_memcpy(hs_p__3 + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
+        ls_memcpy(hs_p__3 + 277, "", 1);
         err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
                       "loop 括号内分号数不对", 29,
-                      hs_p, hs_len);
+                      hs_p__3, hs_len__3);
         return 0;
     };
     tok_advance(p);
@@ -9588,19 +9737,19 @@ ls_bit64 control_parse_for(Parser *p)
     };
         or (tok_cur_kind(p) != TOK_SEMI) {
         // ===== v2.0 hint msgs（sync_v2_hint_msgs.py）=====
-        ls_bit64 hs_len = 277;
-        ls_mem *hs_mb = ls_ar_alloc_t(hs_len + 1);
-        ls_bit64 hs_p = hs_mb;
-        ls_memcpy(hs_p + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
-        ls_memcpy(hs_p + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
-        ls_memcpy(hs_p + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
-        ls_memcpy(hs_p + 165, "示例：", 10);
-        ls_memcpy(hs_p + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
-        ls_memcpy(hs_p + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
-        ls_memcpy(hs_p + 277, "", 1);
+        ls_bit64 hs_len__4 = 277;
+        ls_mem *hs_mb__3 = ls_ar_alloc_t(hs_len__4 + 1);
+        ls_bit64 hs_p__4 = hs_mb__3;
+        ls_memcpy(hs_p__4 + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
+        ls_memcpy(hs_p__4 + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
+        ls_memcpy(hs_p__4 + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
+        ls_memcpy(hs_p__4 + 165, "示例：", 10);
+        ls_memcpy(hs_p__4 + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
+        ls_memcpy(hs_p__4 + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
+        ls_memcpy(hs_p__4 + 277, "", 1);
         err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
                       "loop 括号内分号数不对", 29,
-                      hs_p, hs_len);
+                      hs_p__4, hs_len__4);
         return 0;
     };
     tok_advance(p);
@@ -9619,19 +9768,19 @@ ls_bit64 control_parse_for(Parser *p)
         or (extra == 0) { return 0; };
             or (tok_cur_kind(p) != TOK_SEMI) {
         // ===== v2.0 hint msgs（sync_v2_hint_msgs.py）=====
-        ls_bit64 hs_len = 277;
-        ls_mem *hs_mb = ls_ar_alloc_t(hs_len + 1);
-        ls_bit64 hs_p = hs_mb;
-        ls_memcpy(hs_p + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
-        ls_memcpy(hs_p + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
-        ls_memcpy(hs_p + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
-        ls_memcpy(hs_p + 165, "示例：", 10);
-        ls_memcpy(hs_p + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
-        ls_memcpy(hs_p + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
-        ls_memcpy(hs_p + 277, "", 1);
+        ls_bit64 hs_len__5 = 277;
+        ls_mem *hs_mb__4 = ls_ar_alloc_t(hs_len__5 + 1);
+        ls_bit64 hs_p__5 = hs_mb__4;
+        ls_memcpy(hs_p__5 + 0, "loop 是四段式，固定 3 或 4 个分号：", 48);
+        ls_memcpy(hs_p__5 + 48, "  loop (init; cond; step;)         ← 3 个，省略 extra", 60);
+        ls_memcpy(hs_p__5 + 108, "  loop (init; cond; step; extra;)  ← 4 个，含 extra", 57);
+        ls_memcpy(hs_p__5 + 165, "示例：", 10);
+        ls_memcpy(hs_p__5 + 175, "  loop (i = 0; i < 10; i = i + 1;) { ... }", 43);
+        ls_memcpy(hs_p__5 + 218, "  loop (i = 0; i < 10; i = i + 1; 1;) { ... }  ← do-while", 59);
+        ls_memcpy(hs_p__5 + 277, "", 1);
         err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
                       "loop 括号内分号数不对", 29,
-                      hs_p, hs_len);
+                      hs_p__5, hs_len__5);
         return 0;
     };
     tok_advance(p);
@@ -10290,10 +10439,10 @@ ls_bit64 contract_func_check_call(Sema *s, Parser *p, ls_bit64 id){
     };
     ls_bit64 *sk[] = tab.sym_kind;
     or (sk[j] != SYM_FUNC) {
-        ErrMsg *msg = err_make_msg(p, "'", 1, fname_ptr, fname_len,
+        ErrMsg *msg__2 = err_make_msg(p, "'", 1, fname_ptr, fname_len,
                                    "' 不是函数，不能用在 @ 后", 35);
         err_sema_add(s, ast_get_line(p, id), ast_get_col(p, id),
-                       msg.ptr, msg.len);
+                       msg__2.ptr, msg__2.len);
         return 0;
     };
 
@@ -10356,11 +10505,11 @@ ls_bit64 contract_func_check_call(Sema *s, Parser *p, ls_bit64 id){
                         ls_bit64 *rv = rv_m;
                         ls_bit64 ok = operator_fold_const_expr(s, p, arg, ectx, rv_m);
                         or (ok == 1 && rv[0] == 0) {
-                            ErrMsg *msg = err_make_msg(p, "函数协议违反：调用 '", 29,
+                            ErrMsg *msg__3 = err_make_msg(p, "函数协议违反：调用 '", 29,
                                                        fname_ptr, fname_len,
                                                        "' 时传参条件编译期求值为假", 38);
                             err_sema_add(s, ast_get_line(p, arg), ast_get_col(p, arg),
-                                           msg.ptr, msg.len);
+                                           msg__3.ptr, msg__3.len);
                         };
                     };
                 };
@@ -12354,62 +12503,62 @@ ls_bit64 ir_module_collect_type_decls(IrBuilder *ib, ls_bit64 mid, ls_bit64 ast_
             }
         };
         or (dk == AST_TYPEDEF_DECL) {
-            SymTab *st_local = ib.st;
-            ls_bit64 sc = st_local.cur_depth - 1;
-            ls_bit64 dn_ptr = ast_get_name_ptr(p, decl);
-            ls_bit64 dn_len = ast_get_name_len(p, decl);
-            ls_bit64 si = symtab_insert5(st_local, SYM_TYPE, dn_ptr, dn_len, decl);
-            symtab_set_type(st_local, si, p);
-            symtab_set_scope(st_local, si, sc);
-            symtab_set_const(st_local, si, 0, 0);
+            SymTab *st_local__2 = ib.st;
+            ls_bit64 sc__2 = st_local__2.cur_depth - 1;
+            ls_bit64 dn_ptr__2 = ast_get_name_ptr(p, decl);
+            ls_bit64 dn_len__2 = ast_get_name_len(p, decl);
+            ls_bit64 si__2 = symtab_insert5(st_local__2, SYM_TYPE, dn_ptr__2, dn_len__2, decl);
+            symtab_set_type(st_local__2, si__2, p);
+            symtab_set_scope(st_local__2, si__2, sc__2);
+            symtab_set_const(st_local__2, si__2, 0, 0);
         };
         or (dk == AST_ENUM_DECL) {
             // 1. 插入枚举类型名（SYM_TYPE）
-            SymTab *st_local = ib.st;
-            ls_bit64 sc = st_local.cur_depth - 1;
+            SymTab *st_local__3 = ib.st;
+            ls_bit64 sc__3 = st_local__3.cur_depth - 1;
 
-            ls_bit64 dn_ptr = ast_get_name_ptr(p, decl);
-            ls_bit64 dn_len = ast_get_name_len(p, decl);
-            ls_bit64 si = symtab_insert5(st_local, SYM_TYPE, dn_ptr, dn_len, decl);
-            symtab_set_type(st_local, si, p);
-            symtab_set_scope(st_local, si, sc);
-            symtab_set_const(st_local, si, 0, 0);
+            ls_bit64 dn_ptr__3 = ast_get_name_ptr(p, decl);
+            ls_bit64 dn_len__3 = ast_get_name_len(p, decl);
+            ls_bit64 si__3 = symtab_insert5(st_local__3, SYM_TYPE, dn_ptr__3, dn_len__3, decl);
+            symtab_set_type(st_local__3, si__3, p);
+            symtab_set_scope(st_local__3, si__3, sc__3);
+            symtab_set_const(st_local__3, si__3, 0, 0);
 
 
 
 
 
             // 2. 插入每个枚举值（SYM_CONST）
-            ls_bit64 en = ast_child_count(p, decl);
-            ls_bit64 ej = 0;
-            loop (; ej < en ; ; ;) {
-                ls_bit64 ev = ast_child(p, decl, ej);
-                ls_bit64 evn_ptr = ast_get_name_ptr(p, ev);
-                ls_bit64 evn_len = ast_get_name_len(p, ev);
-                ls_bit64 evv = ast_get_int(p, ev);
-                ls_bit64 si2 = symtab_insert5(st_local, SYM_CONST, evn_ptr, evn_len, decl);
-                symtab_set_type(st_local, si2, 0);
-                symtab_set_scope(st_local, si2, sc);
-                symtab_set_const(st_local, si2, evv, 1);
-                ej = ej + 1;
+            ls_bit64 en__2 = ast_child_count(p, decl);
+            ls_bit64 ej__2 = 0;
+            loop (; ej__2 < en__2 ; ; ;) {
+                ls_bit64 ev__2 = ast_child(p, decl, ej__2);
+                ls_bit64 evn_ptr__2 = ast_get_name_ptr(p, ev__2);
+                ls_bit64 evn_len__2 = ast_get_name_len(p, ev__2);
+                ls_bit64 evv__2 = ast_get_int(p, ev__2);
+                ls_bit64 si2__2 = symtab_insert5(st_local__3, SYM_CONST, evn_ptr__2, evn_len__2, decl);
+                symtab_set_type(st_local__3, si2__2, 0);
+                symtab_set_scope(st_local__3, si2__2, sc__3);
+                symtab_set_const(st_local__3, si2__2, evv__2, 1);
+                ej__2 = ej__2 + 1;
             }
         };
         or (dk == AST_FUNC_DECL) {
-            SymTab *st_local = ib.st;
-            ls_bit64 sc = st_local.cur_depth - 1;
-            ls_bit64 dn_ptr = ast_get_name_ptr(p, decl);
-            ls_bit64 dn_len = ast_get_name_len(p, decl);
-            ls_bit64 si = symtab_insert5(st_local, SYM_FUNC, dn_ptr, dn_len, decl);
-            symtab_set_type(st_local, si, p);
-            symtab_set_scope(st_local, si, sc);
-            symtab_set_const(st_local, si, 0, 0);
+            SymTab *st_local__4 = ib.st;
+            ls_bit64 sc__4 = st_local__4.cur_depth - 1;
+            ls_bit64 dn_ptr__4 = ast_get_name_ptr(p, decl);
+            ls_bit64 dn_len__4 = ast_get_name_len(p, decl);
+            ls_bit64 si__4 = symtab_insert5(st_local__4, SYM_FUNC, dn_ptr__4, dn_len__4, decl);
+            symtab_set_type(st_local__4, si__4, p);
+            symtab_set_scope(st_local__4, si__4, sc__4);
+            symtab_set_const(st_local__4, si__4, 0, 0);
         };
         // 顶层变量声明（AST_VAR_DECL）：
         //   const + 整数字面量 → SYM_CONST
         //   其它（可变变量 / 数组）→ SYM_VAR，并登记到模块 globals（.data）
         or (dk == AST_VAR_DECL) {
-            ls_bit64 dn_ptr = ast_get_name_ptr(p, decl);
-            ls_bit64 dn_len = ast_get_name_len(p, decl);
+            ls_bit64 dn_ptr__5 = ast_get_name_ptr(p, decl);
+            ls_bit64 dn_len__5 = ast_get_name_len(p, decl);
             ls_bit64 init_id = ast_get_child2(p, decl);
             ls_bit64 is_cst = var_get_is_const(p, decl);
             // const + 编译期常量表达式 → SYM_CONST（0 - 1 / 1 << 8 也能折叠）
@@ -12419,29 +12568,29 @@ ls_bit64 ir_module_collect_type_decls(IrBuilder *ib, ls_bit64 mid, ls_bit64 ast_
                 cval_ok = operator_fold_const_int(p, init_id, &cval);
             };
             or (is_cst == 1 && cval_ok == 1) {
-                SymTab *st_local = ib.st;
-                ls_bit64 sc = st_local.cur_depth - 1;
-                ls_bit64 si = symtab_insert5(st_local, SYM_CONST, dn_ptr, dn_len, decl);
-                symtab_set_type(st_local, si, p);
-                symtab_set_scope(st_local, si, sc);
-                symtab_set_const(st_local, si, cval, 1);
+                SymTab *st_local__5 = ib.st;
+                ls_bit64 sc__5 = st_local__5.cur_depth - 1;
+                ls_bit64 si__5 = symtab_insert5(st_local__5, SYM_CONST, dn_ptr__5, dn_len__5, decl);
+                symtab_set_type(st_local__5, si__5, p);
+                symtab_set_scope(st_local__5, si__5, sc__5);
+                symtab_set_const(st_local__5, si__5, cval, 1);
             };
             // const 但不是常量表达式 → 也登记为 SYM_CONST（无折叠值），保持不可改语义
             or (is_cst == 1 && cval_ok == 0) {
-                SymTab *st_local = ib.st;
-                ls_bit64 sc = st_local.cur_depth - 1;
-                ls_bit64 si = symtab_insert5(st_local, SYM_CONST, dn_ptr, dn_len, decl);
-                symtab_set_type(st_local, si, p);
-                symtab_set_scope(st_local, si, sc);
-                symtab_set_const(st_local, si, 0, 0);
+                SymTab *st_local__6 = ib.st;
+                ls_bit64 sc__6 = st_local__6.cur_depth - 1;
+                ls_bit64 si__6 = symtab_insert5(st_local__6, SYM_CONST, dn_ptr__5, dn_len__5, decl);
+                symtab_set_type(st_local__6, si__6, p);
+                symtab_set_scope(st_local__6, si__6, sc__6);
+                symtab_set_const(st_local__6, si__6, 0, 0);
             };
             or (is_cst != 1) {
-                SymTab *st_local = ib.st;
-                ls_bit64 sc = st_local.cur_depth - 1;
-                ls_bit64 si = symtab_insert5(st_local, SYM_VAR, dn_ptr, dn_len, decl);
-                symtab_set_type(st_local, si, p);
-                symtab_set_scope(st_local, si, sc);
-                symtab_set_const(st_local, si, 0, 0);
+                SymTab *st_local__7 = ib.st;
+                ls_bit64 sc__7 = st_local__7.cur_depth - 1;
+                ls_bit64 si__7 = symtab_insert5(st_local__7, SYM_VAR, dn_ptr__5, dn_len__5, decl);
+                symtab_set_type(st_local__7, si__7, p);
+                symtab_set_scope(st_local__7, si__7, sc__7);
+                symtab_set_const(st_local__7, si__7, 0, 0);
 
                 // 数组维度 + 大小
                 ls_bit64 tsize = 8;
@@ -12456,8 +12605,8 @@ ls_bit64 ir_module_collect_type_decls(IrBuilder *ib, ls_bit64 mid, ls_bit64 ast_
                     ndn = array_get_n_dims(p, type_id);
                 };
                 or (ndn > 8) { ndn = 8; };
-                symtab_set_dims_n(st_local, si, ndn);
-                ir_module_add_global(ib, mid, dn_ptr, dn_len, tsize, 0);
+                symtab_set_dims_n(st_local__7, si__7, ndn);
+                ir_module_add_global(ib, mid, dn_ptr__5, dn_len__5, tsize, 0);
                 or (tsize == 8 && init_id != 0 && ast_get_kind(p, init_id) == AST_INT_LIT) {
                     ir_module_set_global_init(ib, mid, ast_get_int(p, init_id));
                 };
@@ -12998,22 +13147,22 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
         util_print_name(p, id);
         or (is_forward != 0) { ls_emit_print_str(" (forward)"); };
         ls_emit_print_str(" (");
-        ls_bit64 n = ast_child_count(p, id);
+        ls_bit64 n__2 = ast_child_count(p, id);
         ls_bit64 cnt = 0;
-        ls_bit64 i = 0;
-        loop (; i < n ; ; ;) {
-            ls_bit64 cid = ast_child(p, id, i);
+        ls_bit64 i__2 = 0;
+        loop (; i__2 < n__2 ; ; ;) {
+            ls_bit64 cid = ast_child(p, id, i__2);
             or (ast_get_kind(p, cid) == AST_PARAM) { cnt = cnt + 1; };
-            i = i + 1;
+            i__2 = i__2 + 1;
         }
         ls_print_int(cnt);
         ls_emit_print_str(" params)");
         ls_print_ln();
-        i = 0;
-        loop (; i < n ; ; ;) {
+        i__2 = 0;
+        loop (; i__2 < n__2 ; ; ;) {
             diag_dump_indent(1);
-            diag_dump_ast(p, ast_child(p, id, i), indent + 1);
-            i = i + 1;
+            diag_dump_ast(p, ast_child(p, id, i__2), indent + 1);
+            i__2 = i__2 + 1;
         }
         ls_bit64 body = ast_get_child2(p, id);
         or (body != 0) {
@@ -13043,16 +13192,16 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
     };
 
     or (kind == TOK_KW_LS_VOID) {
-        ls_bit64 n = ast_child_count(p, id);
+        ls_bit64 n__3 = ast_child_count(p, id);
         ls_emit_print_str("BLOCK (");
-        ls_print_int(n);
+        ls_print_int(n__3);
         ls_emit_print_str(" stmts)");
         ls_print_ln();
-        ls_bit64 i = 0;
-        loop (; i < n ; ; ;) {
+        ls_bit64 i__3 = 0;
+        loop (; i__3 < n__3 ; ; ;) {
             diag_dump_indent(1);
-            diag_dump_ast(p, ast_child(p, id, i), indent + 1);
-            i = i + 1;
+            diag_dump_ast(p, ast_child(p, id, i__3), indent + 1);
+            i__3 = i__3 + 1;
         }
         return 0;
     };
@@ -13095,29 +13244,29 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
     or (kind == TOK_KW_ENUM) {
         ls_emit_print_str("FOR");
         ls_print_ln();
-        ls_bit64 c1 = ast_get_child1(p, id);
-        or (c1 != 0) {
+        ls_bit64 c1__2 = ast_get_child1(p, id);
+        or (c1__2 != 0) {
             diag_dump_indent(1);
             ls_emit_print_str("init:");
             ls_print_ln();
             diag_dump_indent(2);
-            diag_dump_ast(p, c1, indent + 1);
+            diag_dump_ast(p, c1__2, indent + 1);
         };
-        ls_bit64 c2 = ast_get_child2(p, id);
-        or (c2 != 0) {
+        ls_bit64 c2__2 = ast_get_child2(p, id);
+        or (c2__2 != 0) {
             diag_dump_indent(1);
             ls_emit_print_str("cond:");
             ls_print_ln();
             diag_dump_indent(2);
-            diag_dump_ast(p, c2, indent + 1);
+            diag_dump_ast(p, c2__2, indent + 1);
         };
-        ls_bit64 c3 = ast_get_child3(p, id);
-        or (c3 != 0) {
+        ls_bit64 c3__2 = ast_get_child3(p, id);
+        or (c3__2 != 0) {
             diag_dump_indent(1);
             ls_emit_print_str("step:");
             ls_print_ln();
             diag_dump_indent(2);
-            diag_dump_ast(p, c3, indent + 1);
+            diag_dump_ast(p, c3__2, indent + 1);
         };
         ls_bit64 c5 = ast_get_child5(p, id);
         or (c5 != 0) {
@@ -13191,15 +13340,15 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
         ls_emit_print_str("STRUCT ");
         util_print_name(p, id);
         ls_emit_print_str(" (");
-        ls_bit64 n = ast_child_count(p, id);
-        ls_print_int(n);
+        ls_bit64 n__4 = ast_child_count(p, id);
+        ls_print_int(n__4);
         ls_emit_print_str(" fields)");
         ls_print_ln();
-        ls_bit64 i = 0;
-        loop (; i < n ; ; ;) {
+        ls_bit64 i__4 = 0;
+        loop (; i__4 < n__4 ; ; ;) {
             diag_dump_indent(1);
-            diag_dump_ast(p, ast_child(p, id, i), indent + 1);
-            i = i + 1;
+            diag_dump_ast(p, ast_child(p, id, i__4), indent + 1);
+            i__4 = i__4 + 1;
         }
         return 0;
     };
@@ -13254,26 +13403,26 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
     };
 
     or (kind == TOK_KW_MODULE) {
-        ls_bit64 op = ast_get_op(p, id);
+        ls_bit64 op__2 = ast_get_op(p, id);
         ls_emit_print_str("BINARY ");
-        or (op == 1)  { ls_emit_print_str("+"); };
-        or (op == 2)  { ls_emit_print_str("-"); };
-        or (op == 3)  { ls_emit_print_str("*"); };
-        or (op == 4)  { ls_emit_print_str("/"); };
-        or (op == 5)  { ls_emit_print_str("%"); };
-        or (op == 7)  { ls_emit_print_str("&"); };
-        or (op == 8)  { ls_emit_print_str("|"); };
-        or (op == 9)  { ls_emit_print_str("^"); };
-        or (op == 11) { ls_emit_print_str("<<"); };
-        or (op == 12) { ls_emit_print_str(">>"); };
-        or (op == 13) { ls_emit_print_str("&&"); };
-        or (op == 14) { ls_emit_print_str("||"); };
-        or (op == 16) { ls_emit_print_str("=="); };
-        or (op == 17) { ls_emit_print_str("!="); };
-        or (op == 18) { ls_emit_print_str("<"); };
-        or (op == 19) { ls_emit_print_str(">"); };
-        or (op == 20) { ls_emit_print_str("<="); };
-        or (op == 21) { ls_emit_print_str(">="); };
+        or (op__2 == 1)  { ls_emit_print_str("+"); };
+        or (op__2 == 2)  { ls_emit_print_str("-"); };
+        or (op__2 == 3)  { ls_emit_print_str("*"); };
+        or (op__2 == 4)  { ls_emit_print_str("/"); };
+        or (op__2 == 5)  { ls_emit_print_str("%"); };
+        or (op__2 == 7)  { ls_emit_print_str("&"); };
+        or (op__2 == 8)  { ls_emit_print_str("|"); };
+        or (op__2 == 9)  { ls_emit_print_str("^"); };
+        or (op__2 == 11) { ls_emit_print_str("<<"); };
+        or (op__2 == 12) { ls_emit_print_str(">>"); };
+        or (op__2 == 13) { ls_emit_print_str("&&"); };
+        or (op__2 == 14) { ls_emit_print_str("||"); };
+        or (op__2 == 16) { ls_emit_print_str("=="); };
+        or (op__2 == 17) { ls_emit_print_str("!="); };
+        or (op__2 == 18) { ls_emit_print_str("<"); };
+        or (op__2 == 19) { ls_emit_print_str(">"); };
+        or (op__2 == 20) { ls_emit_print_str("<="); };
+        or (op__2 == 21) { ls_emit_print_str(">="); };
         ls_print_ln();
         diag_dump_indent(1);
         diag_dump_ast(p, ast_get_child1(p, id), indent + 1);
@@ -13292,20 +13441,20 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
 
     or (kind == TOK_KW_OPEN) {
         ls_emit_print_str("CALL (");
-        ls_bit64 n = ast_child_count(p, id);
-        ls_print_int(n);
+        ls_bit64 n__5 = ast_child_count(p, id);
+        ls_print_int(n__5);
         ls_emit_print_str(" args)");
         ls_print_ln();
-        ls_bit64 c1 = ast_get_child1(p, id);
-        or (c1 != 0) {
+        ls_bit64 c1__3 = ast_get_child1(p, id);
+        or (c1__3 != 0) {
             diag_dump_indent(1);
-            diag_dump_ast(p, c1, indent + 1);
+            diag_dump_ast(p, c1__3, indent + 1);
         };
-        ls_bit64 i = 0;
-        loop (; i < n ; ; ;) {
+        ls_bit64 i__5 = 0;
+        loop (; i__5 < n__5 ; ; ;) {
             diag_dump_indent(1);
-            diag_dump_ast(p, ast_child(p, id, i), indent + 1);
-            i = i + 1;
+            diag_dump_ast(p, ast_child(p, id, i__5), indent + 1);
+            i__5 = i__5 + 1;
         }
         return 0;
     };
@@ -13341,20 +13490,20 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
         ls_emit_print_str("STRING \"");
         ls_bit64 sptr = ast_get_name_ptr(p, id);
         ls_bit64 slen = ast_get_name_len(p, id);
-        ls_bit64 i = 0;
-        loop (; i < slen ; ; ;) {
-            ls_bit64 c = ls_char_at(sptr, i);
+        ls_bit64 i__6 = 0;
+        loop (; i__6 < slen ; ; ;) {
+            ls_bit64 c = ls_char_at(sptr, i__6);
             ls_bit64 handled = 0;
-            or (c == 92 && i + 1 < slen) {
-                ls_bit64 nc = ls_char_at(sptr, i + 1);
-                or (nc == 110) { ls_print_ln(); i = i + 2; handled = 1; };
-                or (nc == 116) { ls_emit_print_str("\t"); i = i + 2; handled = 1; };
-                or (nc == 34)  { ls_emit_print_str("\""); i = i + 2; handled = 1; };
-                or (nc == 92)  { ls_emit_print_str("\\"); i = i + 2; handled = 1; };
+            or (c == 92 && i__6 + 1 < slen) {
+                ls_bit64 nc = ls_char_at(sptr, i__6 + 1);
+                or (nc == 110) { ls_print_ln(); i__6 = i__6 + 2; handled = 1; };
+                or (nc == 116) { ls_emit_print_str("\t"); i__6 = i__6 + 2; handled = 1; };
+                or (nc == 34)  { ls_emit_print_str("\""); i__6 = i__6 + 2; handled = 1; };
+                or (nc == 92)  { ls_emit_print_str("\\"); i__6 = i__6 + 2; handled = 1; };
             };
             or (handled == 0) {
-                ls_print_str(sptr + i, 1);
-                i = i + 1;
+                ls_print_str(sptr + i__6, 1);
+                i__6 = i__6 + 1;
             };
         }
         ls_emit_print_str("\"");
@@ -13714,11 +13863,11 @@ ls_bit64 codegen_all(Codegen *cg, IrBuilder *ib){
     ls_bit64 has_proof = 0;
     m = 0;
     loop (; m < nm ; ; ;) {
-        ls_bit64 start = mfs[m];
-        ls_bit64 cnt = mfc[m];
+        ls_bit64 start__2 = mfs[m];
+        ls_bit64 cnt__2 = mfc[m];
         ls_bit64 fi = 0;
-        loop (; fi < cnt ; ; ;) {
-            ls_bit64 fid2 = start + fi;
+        loop (; fi < cnt__2 ; ; ;) {
+            ls_bit64 fid2 = start__2 + fi;
             ls_bit64 *fnc[] = fs.n_contracts;
             or (fnc[fid2] > 0) { has_proof = 1; };
             fi = fi + 1;
@@ -13735,14 +13884,14 @@ ls_bit64 codegen_all(Codegen *cg, IrBuilder *ib){
         ls_bit64 total = 0;
         m = 0;
         loop (; m < nm ; ; ;) {
-            ls_bit64 start = mfs[m];
-            ls_bit64 cnt = mfc[m];
-            ls_bit64 fi = 0;
-            loop (; fi < cnt ; ; ;) {
-                ls_bit64 fid2 = start + fi;
+            ls_bit64 start__3 = mfs[m];
+            ls_bit64 cnt__3 = mfc[m];
+            ls_bit64 fi__2 = 0;
+            loop (; fi__2 < cnt__3 ; ; ;) {
+                ls_bit64 fid2__2 = start__3 + fi__2;
                 ls_bit64 *fnc2[] = fs.n_contracts;
-                total = total + fnc2[fid2];
-                fi = fi + 1;
+                total = total + fnc2[fid2__2];
+                fi__2 = fi__2 + 1;
             }
             m = m + 1;
         }
@@ -13758,17 +13907,17 @@ ls_bit64 codegen_all(Codegen *cg, IrBuilder *ib){
 
         m = 0;
         loop (; m < nm ; ; ;) {
-            ls_bit64 start = mfs[m];
-            ls_bit64 cnt = mfc[m];
+            ls_bit64 start__4 = mfs[m];
+            ls_bit64 cnt__4 = mfc[m];
             ls_bit64 fi2 = 0;
-            loop (; fi2 < cnt ; ; ;) {
-                ls_bit64 fid2 = start + fi2;
+            loop (; fi2 < cnt__4 ; ; ;) {
+                ls_bit64 fid2__3 = start__4 + fi2;
                 ls_bit64 *fnc3[] = fs.n_contracts;
-                ls_bit64 nc = fnc3[fid2];
-                ls_bit64 cbase = fncs[fid2];
-                ls_bit64 fname_ptr = fnp[fid2];
-                ls_bit64 fname_len = fnl[fid2];
-                ls_bit64 fsh = fnsh[fid2];
+                ls_bit64 nc = fnc3[fid2__3];
+                ls_bit64 cbase = fncs[fid2__3];
+                ls_bit64 fname_ptr = fnp[fid2__3];
+                ls_bit64 fname_len = fnl[fid2__3];
+                ls_bit64 fsh = fnsh[fid2__3];
                 ls_bit64 ci = 0;
                 loop (; ci < nc ; ; ;) {
                     ls_bit64 *cb[] = cbase;
@@ -14373,8 +14522,8 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
     or (op == IR_PARAM) {
         ls_bit64 idx = imm;
         // 判断浮点参数：用 vreg_is_float（C 版靠 inst->label == "f"，自举版靠 vreg_is_float）
-        ls_bit64 is_f = ir_vreg_get_float(ib, cg.current_fn_idx, src1);
-        or (is_f == 1) {
+        ls_bit64 is_f__2 = ir_vreg_get_float(ib, cg.current_fn_idx, src1);
+        or (is_f__2 == 1) {
             // 浮点参数走 xmm0-xmm7
             or (idx < 8) {
                 codegen_load_vreg(cg, 0, src1);   // RAX
@@ -14407,8 +14556,8 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
         codegen_emit_str(cg, "\n");
         or (dst != BUILD_ERR) {
             // 浮点返回值：xmm0 → rax
-            ls_bit64 is_f = ir_vreg_get_float(ib, cg.current_fn_idx, dst);
-            or (is_f == 1) {
+            ls_bit64 is_f__3 = ir_vreg_get_float(ib, cg.current_fn_idx, dst);
+            or (is_f__3 == 1) {
                 codegen_emit_str(cg, "    movq %xmm0, %rax\n");
             };
             codegen_store_vreg(cg, dst, 0);
@@ -14907,8 +15056,8 @@ ls_bit64 codegen_func(Codegen *cg, IrBuilder *ib, ls_bit64 fid){
     ls_bit64 tail_op = 0 - 1;
     ls_bit64 *ftl[] = fs.tail;
     or (ftl[fid] != 0) {
-        ls_bit64 *iop[] = is.op;
-        tail_op = iop[ftl[fid]];
+        ls_bit64 *iop__2[] = is.op;
+        tail_op = iop__2[ftl[fid]];
     };
     or (tail_op != IR_RET) {
         codegen_emit_str(cg, "    movq $0, %rax\n");
@@ -15047,9 +15196,9 @@ ls_bit64 codegen_module(Codegen *cg, IrBuilder *ib, ls_bit64 mid){
         ls_bit64 total = 0;
         fi2 = 0;
         loop (; fi2 < cnt ; ; ;) {
-            ls_bit64 fid2 = start + fi2;
+            ls_bit64 fid2__2 = start + fi2;
             ls_bit64 *fnc2[] = fs.n_contracts;
-            total = total + fnc2[fid2];
+            total = total + fnc2[fid2__2];
             fi2 = fi2 + 1;
         }
         codegen_emit_str(cg, "    .long ");
@@ -15058,19 +15207,19 @@ ls_bit64 codegen_module(Codegen *cg, IrBuilder *ib, ls_bit64 mid){
         // 每个契约
         fi2 = 0;
         loop (; fi2 < cnt ; ; ;) {
-            ls_bit64 fid2 = start + fi2;
+            ls_bit64 fid2__3 = start + fi2;
             // 契约数
             ls_bit64 *fnc3[] = fs.n_contracts;
-            ls_bit64 nc = fnc3[fid2];
+            ls_bit64 nc = fnc3[fid2__3];
             // 契约块
             ls_bit64 *fncs[] = fs.contracts_start;
-            ls_bit64 cbase = fncs[fid2];
+            ls_bit64 cbase = fncs[fid2__3];
             // 函数名
-            ls_bit64 fname_ptr = fnp[fid2];
-            ls_bit64 fname_len = fnl[fid2];
+            ls_bit64 fname_ptr = fnp[fid2__3];
+            ls_bit64 fname_len = fnl[fid2__3];
             // 函数签名哈希
             ls_bit64 *fnsh[] = fs.func_sig_hash;
-            ls_bit64 fsh = fnsh[fid2];
+            ls_bit64 fsh = fnsh[fid2__3];
             ls_bit64 ci = 0;
             loop (; ci < nc ; ; ;) {
                 // 契约结构：type / cond_text / msg / cond_hash / contract_hash / func_sig_hash
@@ -15423,14 +15572,14 @@ ls_bit64 flow_compile(ls_bit64 input, ls_bit64 input_len,
 
         // -S：只出 .s，写到 output（与 C 版 opts->asm_path = output 一致）
     or (emit_asm_only == 1) {
-        ls_bit64 sfd = ls_open(output, 0x601, 420);
-        or (sfd < 0) {
+        ls_bit64 sfd__2 = ls_open(output, 0x601, 420);
+        or (sfd__2 < 0) {
             ls_emit_print_str("error: cannot create .s\n");
             return 1;
         };
-        Codegen *cg = codegen_create(sfd, 1);
+        Codegen *cg = codegen_create(sfd__2, 1);
         codegen_all(cg, ib);
-        ls_close(sfd);
+        ls_close(sfd__2);
         return 0;
     };
 
@@ -15446,8 +15595,8 @@ ls_bit64 flow_compile(ls_bit64 input, ls_bit64 input_len,
 
     // 不用 dup2：codegen 直接用 out_fd 写文件
     // （_start 无 crt 时 dup2 重定向在 macOS 上有未解的平台怪癖）
-    Codegen *cg = codegen_create(asm_fd, 1);
-    codegen_all(cg, ib);
+    Codegen *cg__2 = codegen_create(asm_fd, 1);
+    codegen_all(cg__2, ib);
     ls_close(asm_fd);
 
     or (emit_obj_only == 1) {
@@ -15803,8 +15952,8 @@ ls_bit64 loader_collect_modules(Loader *l, ls_bit64 path, ls_bit64 path_len){
     // 3. 扫 module 名
     or (tok_cur_kind(p) != TOK_KW_MODULE) {   // module
         ls_emit_print_str("error: expected 'module' in: ");
-        ls_bit64 i = 0;
-        loop (; i < path_len ; ;) { ls_print_str(path + i, 1); i = i + 1; }
+        ls_bit64 i__2 = 0;
+        loop (; i__2 < path_len ; ;) { ls_print_str(path + i__2, 1); i__2 = i__2 + 1; }
         ls_print_ln();
         return 0;
     };
@@ -15819,17 +15968,17 @@ ls_bit64 loader_collect_modules(Loader *l, ls_bit64 path, ls_bit64 path_len){
     // 跳过 ';'
     or (tok_cur_kind(p) == TOK_SEMI) { tok_advance(p); };
     // 4. 查 visited（重名 / 循环 import）
-    ls_bit64 i = 0;
-    loop (; i < l.n_visited ; ; ;) {
+    ls_bit64 i__3 = 0;
+    loop (; i__3 < l.n_visited ; ; ;) {
         ls_bit64 *vn_ptr[] = l.visited_names;
         ls_bit64 *vn_len[] = l.visited_name_lens;
-        or (vn_len[i] == mod_name_len) {
-            or (util_str_eq(vn_ptr[i], vn_len[i], mod_name_ptr, mod_name_len) == 1) {
+        or (vn_len[i__3] == mod_name_len) {
+            or (util_str_eq(vn_ptr[i__3], vn_len[i__3], mod_name_ptr, mod_name_len) == 1) {
                 ls_bit64 *vp_ptr[] = l.visited_paths;
                 ls_bit64 *vp_len[] = l.visited_path_lens;
                 // 同一文件 → 循环 import，跳过
-                or (vp_len[i] == path_len) {
-                    or (util_str_eq(vp_ptr[i], vp_len[i], path, path_len) == 1) {
+                or (vp_len[i__3] == path_len) {
+                    or (util_str_eq(vp_ptr[i__3], vp_len[i__3], path, path_len) == 1) {
                         return 0;
                     };
                 };
@@ -15841,19 +15990,19 @@ ls_bit64 loader_collect_modules(Loader *l, ls_bit64 path, ls_bit64 path_len){
                 return 0;
             };
         };
-        i = i + 1;
+        i__3 = i__3 + 1;
     }
 
     // 5. 存 visited
     ls_bit64 vi = l.n_visited;
-    ls_bit64 *vn_ptr[] = l.visited_names;
-    ls_bit64 *vn_len[] = l.visited_name_lens;
-    ls_bit64 *vp_ptr[] = l.visited_paths;
-    ls_bit64 *vp_len[] = l.visited_path_lens;
-    vn_ptr[vi] = mod_name_ptr;
-    vn_len[vi] = mod_name_len;
-    vp_ptr[vi] = path;
-    vp_len[vi] = path_len;
+    ls_bit64 *vn_ptr__2[] = l.visited_names;
+    ls_bit64 *vn_len__2[] = l.visited_name_lens;
+    ls_bit64 *vp_ptr__2[] = l.visited_paths;
+    ls_bit64 *vp_len__2[] = l.visited_path_lens;
+    vn_ptr__2[vi] = mod_name_ptr;
+    vn_len__2[vi] = mod_name_len;
+    vp_ptr__2[vi] = path;
+    vp_len__2[vi] = path_len;
     l.n_visited = l.n_visited + 1;
 
     // 6. 扫 import，递归
@@ -16005,20 +16154,20 @@ ls_bit64 loader_parse_and_dump(Loader *l){
     // 2. dump 每个模块（按 mod_asts 顺序）
     i = 0;
     loop (; i < l.n_mods ; ; ;) {
-        ls_bit64 *ps[] = l.parsers;
-        ls_bit64 *ma[] = l.mod_asts;
+        ls_bit64 *ps__2[] = l.parsers;
+        ls_bit64 *ma__2[] = l.mod_asts;
         ls_bit64 *mt[] = l.mod_paths;
         ls_bit64 *mtl[] = l.mod_path_lens;
 
-        Parser *p = ps[i];
-        ls_bit64 ast_id = ma[i];
+        Parser *p__2 = ps__2[i];
+        ls_bit64 ast_id__2 = ma__2[i];
 
         ls_emit_print_str("=== AST: ");
-        ls_bit64 k = 0;
-        loop (; k < mtl[i] ; ;) { ls_print_str(mt[i] + k, 1); k = k + 1; }
+        ls_bit64 k__2 = 0;
+        loop (; k__2 < mtl[i] ; ;) { ls_print_str(mt[i] + k__2, 1); k__2 = k__2 + 1; }
         ls_emit_print_str(" ===\n");
 
-        diag_dump_ast(p, ast_id, 0);
+        diag_dump_ast(p__2, ast_id__2, 0);
         i = i + 1;
     }
 
@@ -16600,8 +16749,8 @@ ls_bit64 parser_parse_module(Parser *p){
             or (pk == TOK_KW_ENUM && open_done == 0) {
                 ls_bit64 e = enum_parse_decl(p);
                 or (e == 0) { return 0; };
-                ls_bit64 f = ast_get_flags(p, e);
-                ast_set_flags(p, e, f + AST_FLAG_OPEN_IS_OPEN);
+                ls_bit64 f__2 = ast_get_flags(p, e);
+                ast_set_flags(p, e, f__2 + AST_FLAG_OPEN_IS_OPEN);
                 ast_add_child(p, mid, e);
                 open_done = 1;
             };
@@ -16609,8 +16758,8 @@ ls_bit64 parser_parse_module(Parser *p){
             or (pk == TOK_KW_TYPEDEF && open_done == 0) {
                 ls_bit64 td = struct_typedef_parse(p);
                 or (td == 0) { return 0; };
-                ls_bit64 f = ast_get_flags(p, td);
-                ast_set_flags(p, td, f + AST_FLAG_OPEN_IS_OPEN);
+                ls_bit64 f__3 = ast_get_flags(p, td);
+                ast_set_flags(p, td, f__3 + AST_FLAG_OPEN_IS_OPEN);
                 ast_add_child(p, mid, td);
                 open_done = 1;
             };
@@ -16624,11 +16773,11 @@ ls_bit64 parser_parse_module(Parser *p){
                     is_var = 1;
                 };
                 or (is_var == 1) {
-                    ls_bit64 v = var_array_struct_parse_decl_c_style(p, 0);
-                    or (v == 0) { return 0; };
-                    ls_bit64 f0 = ast_get_flags(p, v);
-                    ast_set_flags(p, v, f0 + AST_FLAG_VAR_IS_OPEN);
-                    ast_add_child(p, mid, v);
+                    ls_bit64 v__2 = var_array_struct_parse_decl_c_style(p, 0);
+                    or (v__2 == 0) { return 0; };
+                    ls_bit64 f0__2 = ast_get_flags(p, v__2);
+                    ast_set_flags(p, v__2, f0__2 + AST_FLAG_VAR_IS_OPEN);
+                    ast_add_child(p, mid, v__2);
                     open_done = 1;
                 };
                 or (is_var == 0) {
@@ -16677,48 +16826,48 @@ ls_bit64 parser_parse_module(Parser *p){
         };
         or (is_func_decl == 1) {
             /* "类型 名字 (" → 函数；"类型 名字 [ = ;" → 变量/数组 */
-            ls_bit64 pk1 = tok_peek_kind(p, 1);
-            ls_bit64 pk2 = tok_peek_kind(p, 2);
+            ls_bit64 pk1__2 = tok_peek_kind(p, 1);
+            ls_bit64 pk2__2 = tok_peek_kind(p, 2);
             // 变量 / 数组的判定：名字后面跟 [ = ; 之一（且不是 extern）
-            ls_bit64 is_var = 0;
-            or (is_extern == 0 && pk1 == TOK_IDENT && (pk2 == TOK_LBRACKET || pk2 == TOK_ASSIGN || pk2 == TOK_SEMI)) {
-                is_var = 1;
+            ls_bit64 is_var__2 = 0;
+            or (is_extern == 0 && pk1__2 == TOK_IDENT && (pk2__2 == TOK_LBRACKET || pk2__2 == TOK_ASSIGN || pk2__2 == TOK_SEMI)) {
+                is_var__2 = 1;
             };
-            or (is_var == 1) {
-                ls_bit64 v = var_array_struct_parse_decl_c_style(p, 0);
-                or (v == 0) { return 0; };
-                ast_add_child(p, mid, v);
+            or (is_var__2 == 1) {
+                ls_bit64 v__3 = var_array_struct_parse_decl_c_style(p, 0);
+                or (v__3 == 0) { return 0; };
+                ast_add_child(p, mid, v__3);
             };
-            or (is_var == 0) {
-                ls_bit64 fn = func_parse_decl(p, 0, is_extern, 0);
-                or (fn == 0) { return 0; };
-                ast_add_child(p, mid, fn);
+            or (is_var__2 == 0) {
+                ls_bit64 fn__2 = func_parse_decl(p, 0, is_extern, 0);
+                or (fn__2 == 0) { return 0; };
+                ast_add_child(p, mid, fn__2);
             };
         };
 
         //第五个or链开始
         /* struct / enum / typedef */
         or (k == TOK_KW_STRUCT) {
-            ls_bit64 s = struct_parse_decl(p);
-            or (s == 0) { return 0; };
-            ast_add_child(p, mid, s);
+            ls_bit64 s__2 = struct_parse_decl(p);
+            or (s__2 == 0) { return 0; };
+            ast_add_child(p, mid, s__2);
         }
         or (k == TOK_KW_ENUM) {
-            ls_bit64 e = enum_parse_decl(p);
-            or (e == 0) { return 0; };
-            ast_add_child(p, mid, e);
+            ls_bit64 e__2 = enum_parse_decl(p);
+            or (e__2 == 0) { return 0; };
+            ast_add_child(p, mid, e__2);
         }
         or (k == TOK_KW_TYPEDEF) {
-            ls_bit64 td = struct_typedef_parse(p);
-            or (td == 0) { return 0; };
-            ast_add_child(p, mid, td);
+            ls_bit64 td__2 = struct_typedef_parse(p);
+            or (td__2 == 0) { return 0; };
+            ast_add_child(p, mid, td__2);
         }
         /* 模块级 const */
         or (k == TOK_KW_CONST) {
             tok_advance(p);
-            ls_bit64 v = var_array_struct_parse_decl_c_style(p,1);
-            or (v == 0) { return 0; };
-            ast_add_child(p, mid, v);
+            ls_bit64 v__4 = var_array_struct_parse_decl_c_style(p,1);
+            or (v__4 == 0) { return 0; };
+            ast_add_child(p, mid, v__4);
         }
 
         //第六个or链开始
@@ -16784,7 +16933,7 @@ ls_bit64 main(ls_bit64 argc, ls_bit64 argv, ls_bit64 envp){
     ls_bit64 emit_asm_only = 0;
     ls_bit64 emit_obj_only = 0;
     ls_bit64 dump_ir = 0;
-    ls_bit64 diag_dump_ast = 0;
+    ls_bit64 diag_dump_ast_flag = 0;
     ls_bit64 dump_tokens = 0;
     ls_bit64 dump_sema = 0;
     ls_bit64 verbose = 0;
@@ -16816,7 +16965,7 @@ ls_bit64 main(ls_bit64 argc, ls_bit64 argv, ls_bit64 envp){
         or (arg_len == 2 && util_str_eq(arg, 2, "-v", 2) == 1) { verbose = 1; };
         or (arg_len == 2 && util_str_eq(arg, 2, "-h", 2) == 1) { help = 1; };
         or (arg_len == 6 && util_str_eq(arg, 6, "--help", 6) == 1) { help = 1; };
-        or (arg_len == 10 && util_str_eq(arg, 10, "--dump-ast", 10) == 1) { diag_dump_ast = 1; };
+        or (arg_len == 10 && util_str_eq(arg, 10, "--dump-ast", 10) == 1) { diag_dump_ast_flag = 1; };
         or (arg_len == 11 && util_str_eq(arg, 11, "--dump-sema", 11) == 1) { dump_sema = 1; };
         // v2.0 契约开关
         or (arg_len == 10 && util_str_eq(arg, 10, "--contract", 10) == 1) {
@@ -16888,7 +17037,7 @@ ls_bit64 main(ls_bit64 argc, ls_bit64 argv, ls_bit64 envp){
 
     // -S 时 output 就是 .s 路径（默认 "a.out"，与 C 版一致）
     ls_bit64 rc = flow_compile(input, input_len, output, emit_asm_only, emit_obj_only,
-                        diag_dump_ast, dump_tokens, dump_sema, verbose, envp);
+                        diag_dump_ast_flag, dump_tokens, dump_sema, verbose, envp);
     ls_arena_reset_t();   /* v2.0：出口清 TRANSIENT 层 */
     return rc;
 }
