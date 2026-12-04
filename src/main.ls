@@ -4135,7 +4135,7 @@ ls_bit64 array_expr_build_elem_addr(IrBuilder *ib, ls_bit64 sub_id){
         ls_bit64 nm_ptr = ast_get_name_ptr(p, cur);
         ls_bit64 nm_len = ast_get_name_len(p, cur);
         ls_bit64 vidx = var_lookup_idx(ib, nm_ptr, nm_len);
-        or (vidx < 0) { return 0 - 1; };
+        or (vidx == 0 - 1) { return 0 - 1; };
         ls_bit64 *vvr[] = ib.var_vreg;
         ls_bit64 *ves[] = ib.var_elem_size;
         base_vreg = vvr[vidx];
@@ -4207,7 +4207,7 @@ ls_bit64 array_expr_build_elem_addr(IrBuilder *ib, ls_bit64 sub_id){
         ls_bit64 idx_ast = idxs[pos];
         or (is_member == 1) { idx_ast = idxs[n_idx - 1 - pos]; };
         ls_bit64 idx_v = expr_build(ib, idx_ast);
-        or (idx_v < 0) { return 0 - 1; };
+        or (idx_v == 0 - 1) { return 0 - 1; };
         // 自举坑：strides[] 是栈上局部数组，h1 里 strides[pos] 读出来恒为 0
         //（下标 codegen 退化）。改成按 pos 现场算，不经过数组。
         // 用 8 个标量逐个判断（self-host 里数组读不可靠）
@@ -4353,7 +4353,7 @@ ls_bit64 array_expr_build_subscript(IrBuilder *ib, ls_bit64 ast_id){
 
     // 下标求值
     ls_bit64 idx_v__2 = expr_build(ib, idx_id);
-    or (idx_v__2 < 0) { return 0 - 1; };
+    or (idx_v__2 == 0 - 1) { return 0 - 1; };
 
     // addr = base + i*8
     ls_bit64 eight = ir_new_vreg(ib, ib.current_func);
@@ -4602,7 +4602,7 @@ ls_bit64 struct_expr_build_member_addr(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 base_name_ptr = ast_get_name_ptr(p, base_id);
     ls_bit64 base_name_len = ast_get_name_len(p, base_id);
     ls_bit64 vidx = var_lookup_idx(ib, base_name_ptr, base_name_len);
-    or (vidx < 0) { return 0 - 1; };
+    or (vidx == 0 - 1) { return 0 - 1; };
 
     ls_bit64 *vvr[] = ib.var_vreg;
     ls_bit64 *vss[] = ib.var_struct_sym;
@@ -5765,7 +5765,7 @@ ls_bit64 func_expr_build_auto_protocol_call(IrBuilder *ib, ls_bit64 call_id){
         ls_bit64_symbol av = 0;
         or (a != 0) {
             av = expr_build(ib, a);
-            or (av < 0) { return 0 - 1; };
+            or (av == 0 - 1) { return 0 - 1; };
         };
         avs[ai] = av;
         ai = ai + 1;
@@ -6121,7 +6121,7 @@ ls_bit64 func_expr_build_call(IrBuilder *ib, ls_bit64 ast_id){
     loop (; i < n_args ; ; ;) {
         ls_bit64 arg_id = ast_child(p, ast_id, i * args_stride + (args_stride - 1));
         ls_bit64 arg_v = expr_build(ib, arg_id);
-        or (arg_v < 0) { return 0 - 1; };
+        or (arg_v == 0 - 1) { return 0 - 1; };
         args[i] = arg_v;
         flt[i] = ir_vreg_get_float(ib, ib.current_func, arg_v);
         i = i + 1;
@@ -6264,7 +6264,7 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
                     };
                     ls_bit64 arg_id = ast_child(p, ast_id, arg_idx);
                     ls_bit64 arg_v = expr_build(ib, arg_id);
-                    or (arg_v < 0) { return 0 - 1; };
+                    or (arg_v == 0 - 1) { return 0 - 1; };
                     ir_emit_param(ib, ib.current_func, 0, arg_v);
                     ls_bit64 dst__3 = ir_new_vreg(ib, ib.current_func);
                     ir_emit_call(ib, ib.current_func, dst__3, "ls_print_int", 12);
@@ -6280,7 +6280,7 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
                     };
                     ls_bit64 arg_id__2 = ast_child(p, ast_id, arg_idx);
                     ls_bit64 arg_v__2 = expr_build(ib, arg_id__2);
-                    or (arg_v__2 < 0) { return 0 - 1; };
+                    or (arg_v__2 == 0 - 1) { return 0 - 1; };
                     ir_emit_param(ib, ib.current_func, 0, arg_v__2);
                     ls_bit64 dst__4 = ir_new_vreg(ib, ib.current_func);
                     ir_emit_call(ib, ib.current_func, dst__4, "ls_print_hex", 12);
@@ -6297,7 +6297,7 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
                     };
                     ls_bit64 arg_id__3 = ast_child(p, ast_id, arg_idx);
                     ls_bit64 arg_v__3 = expr_build(ib, arg_id__3);
-                    or (arg_v__3 < 0) { return 0 - 1; };
+                    or (arg_v__3 == 0 - 1) { return 0 - 1; };
                     // 调 ls_strlen(arg) 求长度
                     ir_emit_param(ib, ib.current_func, 0, arg_v__3);
                     ls_bit64 len_dst = ir_new_vreg(ib, ib.current_func);
@@ -7488,7 +7488,7 @@ ls_bit64 expr_build_short_circuit_and(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 op = ast_get_op(p, ast_id);
 
     ls_bit64 lhs = expr_build(ib, lhs_id);
-    or (lhs < 0) { return 0 - 1; };
+    or (lhs == 0 - 1) { return 0 - 1; };
     ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
     ls_bit64 l_short = ir_new_label(ib, ib.current_func);
     ls_bit64 l_end   = ir_new_label(ib, ib.current_func);
@@ -7497,7 +7497,7 @@ ls_bit64 expr_build_short_circuit_and(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_jump_if_not(ib, ib.current_func, lhs, l_short);
 
     ls_bit64 rhs = expr_build(ib, rhs_id);
-    or (rhs < 0) { return 0 - 1; };
+    or (rhs == 0 - 1) { return 0 - 1; };
     // 对齐 C 版 build_logical：rhs 为假也短路，少一条 cmp
     ir_emit_jump_if_not(ib, ib.current_func, rhs, l_short);
     ir_emit_mov_imm(ib, ib.current_func, dst, 1);
@@ -7519,7 +7519,7 @@ ls_bit64 expr_build_short_circuit_or(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 op = ast_get_op(p, ast_id);
 
     ls_bit64 lhs = expr_build(ib, lhs_id);
-    or (lhs < 0) { return 0 - 1; };
+    or (lhs == 0 - 1) { return 0 - 1; };
     ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
     ls_bit64 l_short = ir_new_label(ib, ib.current_func);
     ls_bit64 l_end   = ir_new_label(ib, ib.current_func);
@@ -7528,7 +7528,7 @@ ls_bit64 expr_build_short_circuit_or(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_jump_if(ib, ib.current_func, lhs, l_short);
 
     ls_bit64 rhs = expr_build(ib, rhs_id);
-    or (rhs < 0) { return 0 - 1; };
+    or (rhs == 0 - 1) { return 0 - 1; };
     // 对齐 C 版 build_logical：rhs 为真也短路，少一条 cmp
     ir_emit_jump_if(ib, ib.current_func, rhs, l_short);
     ir_emit_mov_imm(ib, ib.current_func, dst, 0);
@@ -7551,9 +7551,9 @@ ls_bit64 operator_emit_binary(IrBuilder *ib, ls_bit64 ast_id){
 
     // 其它二元：先全求值
     ls_bit64 lhs = expr_build(ib, lhs_id);
-    or (lhs < 0) { return 0 - 1; };
+    or (lhs == 0 - 1) { return 0 - 1; };
     ls_bit64 rhs = expr_build(ib, rhs_id);
-    or (rhs < 0) { return 0 - 1; };
+    or (rhs == 0 - 1) { return 0 - 1; };
 
     // ★ 判断是否浮点
     ls_bit64 lhs_f = ir_vreg_get_float(ib, ib.current_func, lhs);
@@ -8905,7 +8905,7 @@ ls_bit64 control_assign_build_ident(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 op = ast_get_op(p, ast_id);
 
     ls_bit64 rhs = expr_build(ib, rhs_id);
-    or (rhs < 0) { return 0 - 1; };
+    or (rhs == 0 - 1) { return 0 - 1; };
 
     ls_bit64 name_ptr = ast_get_name_ptr(p, lhs_id);
     ls_bit64 name_len = ast_get_name_len(p, lhs_id);
@@ -8997,7 +8997,7 @@ ls_bit64 struct_expr_build_assign_member(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 op = ast_get_op(p, ast_id);
 
     ls_bit64 rhs = expr_build(ib, rhs_id);
-    or (rhs < 0) { return 0 - 1; };
+    or (rhs == 0 - 1) { return 0 - 1; };
 
     // p.x = rhs：先算 addr，再 STORE
     // 复用 struct_expr_build_member 的"地址计算"逻辑，但这里要地址不是值
@@ -9046,7 +9046,7 @@ ls_bit64 array_expr_build_assign(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 op = ast_get_op(p, ast_id);
 
     ls_bit64 rhs = expr_build(ib, rhs_id);
-    or (rhs < 0) { return 0 - 1; };
+    or (rhs == 0 - 1) { return 0 - 1; };
 
     // arr[i] = rhs：addr = base + i*8; STORE(addr, rhs)
     ls_bit64 arr_id = ast_get_child1(p, lhs_id);
@@ -9087,12 +9087,12 @@ ls_bit64 expr_build_assign_deref(IrBuilder *ib, ls_bit64 ast_id){
     ls_bit64 op = ast_get_op(p, ast_id);
 
     ls_bit64 rhs = expr_build(ib, rhs_id);
-    or (rhs < 0) { return 0 - 1; };
+    or (rhs == 0 - 1) { return 0 - 1; };
 
     // *p = rhs：ptr = expr_build(operand); STORE(ptr, rhs)
     ls_bit64 operand_id = ast_get_child1(p, lhs_id);
     ls_bit64 ptr_v = expr_build(ib, operand_id);
-    or (ptr_v < 0) { return 0 - 1; };
+    or (ptr_v == 0 - 1) { return 0 - 1; };
     ls_bit64 sdv = control_assign_build_value(ib, ptr_v, rhs, op);
     ir_emit_store(ib, ib.current_func, ptr_v, sdv);
     return 0;
@@ -10627,7 +10627,7 @@ ls_bit64 contract_build_return(IrBuilder *ib, ls_bit64 ast_id){
     };
 
     ls_bit64 src = expr_build(ib, cond);
-    or (src < 0) { return 0 - 1; };
+    or (src == 0 - 1) { return 0 - 1; };
 
     // 契约失败返回语义：
     //   or (R != a/b) { return 0; } else { return R; }
@@ -10782,7 +10782,7 @@ ls_bit64 contract_func_build_call_path_a(IrBuilder *ib, ls_bit64 ast_id){
         ls_bit64_symbol arg_v = 0;
         or (arg != 0) {
             arg_v = expr_build(ib, arg);
-            or (arg_v < 0) { return 0 - 1; };
+            or (arg_v == 0 - 1) { return 0 - 1; };
         };
         av_arr[ai] = arg_v;
         ai = ai + 1;
