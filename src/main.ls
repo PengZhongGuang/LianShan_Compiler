@@ -454,6 +454,8 @@ open bitGroup Parser {
     ls_bit64 err_hint_ptr;   // v2.0：正确写法示例（0 = 无）
     ls_bit64 err_hint_len;
     ls_bit64 status;
+    // ★ 2026-12-04：`loop (...) { ... };` 尾部多余 ';' 精准定位标志（对齐自举版）
+    ls_bit64 just_closed_loop;
 
     ls_bit64 *ast_kind;
     ls_bit64 *ast_line;
@@ -5534,8 +5536,19 @@ ls_bit64 func_check_body(Sema *s, Parser *p, ls_bit64 d){
                 err_sema_add(s, ast_get_line(p, d), ast_get_col(p, d),
                                "ls_void 函数内不能出现 return", 36);
             };
-            or (ret_is_void == 0 && has_ret == 0) {
-                err_sema_add(s, ast_get_line(p, d), ast_get_col(p, d),
+            // ★ 2026-12-04：判「缺兜底」用 stmt_always_exits（所有路径都离开），
+            //   与 C 侧一致；control_body_has_return 只判「出现过 return」，偏宽。
+            ls_bit64 all_exit = stmt_always_exits(p, body);
+            or (ret_is_void == 0 && all_exit == 0) {
+                // 定位到最后一条不必然离开的语句（or 链 → `or` 行），找不到退回签名行
+                ls_bit64 ffs = find_fallthrough_stmt(p, body);
+                ls_bit64 e_line = ast_get_line(p, d);
+                ls_bit64 e_col  = ast_get_col(p, d);
+                or (ffs != 0) {
+                    e_line = ast_get_line(p, ffs);
+                    e_col  = ast_get_col(p, ffs);
+                };
+                err_sema_add(s, e_line, e_col,
                                "非 ls_void 函数内必须有 return", 37);
             };
         };
@@ -8885,6 +8898,140 @@ ls_bit64 control_body_has_return(Parser *p, ls_bit64 node){
     };
     return 0;
 }
+
+// ★ 2026-12-04（与 C 侧 sema.c / 自举版 main.ls 对齐）：
+//   缺兜底 return 的判定必须用「所有路径都离开」(stmt_always_exits)，
+//   而不是「存在任一 return」(control_body_has_return)，否则 or 链局部 return
+//   会被误判成已兜底。三个函数逐行对齐 C 侧。
+ls_bit64 stmt_always_exits(Parser *p, ls_bit64 n);
+ls_bit64 body_has_stop_or(Parser *p, ls_bit64 n){
+    or (n == 0) { return 0; };
+    ls_bit64 kind = ast_get_kind(p, n);
+    or (kind == AST_STOP_OR) { return 1; };
+    or (kind == AST_BLOCK) {
+        ls_bit64 n2 = ast_child_count(p, n);
+        ls_bit64 bi = 0;
+        loop (; bi < n2 ; ; ;) {
+            or (body_has_stop_or(p, ast_child(p, n, bi)) == 1) { return 1; };
+            bi = bi + 1;
+        }
+        return 0;
+    };
+    or (kind == AST_IF) {
+        or (body_has_stop_or(p, ast_get_child1(p, n)) == 1) { return 1; };
+        or (body_has_stop_or(p, ast_get_child2(p, n)) == 1) { return 1; };
+        return 0;
+    };
+    or (kind == AST_OR_CHAIN) {
+        ls_bit64 n3 = ast_child_count(p, n);
+        ls_bit64 ci = 0;
+        loop (; ci < n3 ; ; ;) {
+            ls_bit64 br = ast_child(p, n, ci);
+            or (br != 0) {
+                or (body_has_stop_or(p, ast_get_child2(p, br)) == 1) { return 1; };
+            };
+            ci = ci + 1;
+        }
+        return 0;
+    };
+    return 0;
+}
+
+ls_bit64 expr_truthy_const(Parser *p, ls_bit64 n){
+    or (n == 0) { return 0; };
+    ls_bit64 k = ast_get_kind(p, n);
+    or (k == AST_INT_LIT) {
+        or (ast_get_int(p, n) != 0) { return 1; };
+        return 0;
+    };
+    or (k == AST_IDENT) {
+        ls_bit64 np = ast_get_name_ptr(p, n);
+        ls_bit64 nl = ast_get_name_len(p, n);
+        or (np != 0 && util_str_eq(np, nl, "ls_true", 7) == 1) { return 1; };
+        return 0;
+    };
+    return 0;
+}
+
+ls_bit64 stmt_always_exits(Parser *p, ls_bit64 n){
+    or (n == 0) { return 0; };
+    ls_bit64 kind = ast_get_kind(p, n);
+    or (kind == AST_RETURN) { return 1; };
+    or (kind == AST_RETURN_CONTRACT) { return 1; };
+    or (kind == AST_EXPR_STMT) {
+        return stmt_always_exits(p, ast_get_child1(p, n));
+    };
+    or (kind == AST_BLOCK) {
+        ls_bit64 cnt = ast_child_count(p, n);
+        or (cnt <= 0) { return 0; };
+        ls_bit64 i = 0;
+        loop (; i < cnt ; ; ;) {
+            or (stmt_always_exits(p, ast_child(p, n, i)) == 1) { return 1; };
+            i = i + 1;
+        }
+        return 0;
+    };
+    or (kind == AST_IF) {
+        ls_bit64 thn = ast_get_child1(p, n);
+        ls_bit64 els = ast_get_child2(p, n);
+        or (els == 0) { return 0; };
+        or (stmt_always_exits(p, thn) == 1 && stmt_always_exits(p, els) == 1) { return 1; };
+        return 0;
+    };
+    or (kind == AST_OR_CHAIN) {
+        ls_bit64 nb = ast_child_count(p, n);
+        ls_bit64 j = 0;
+        loop (; j < nb ; ; ;) {
+            ls_bit64 b = ast_child(p, n, j);
+            or (b != 0) {
+                or (ast_get_kind(p, b) == AST_OR_BRANCH) {
+                    ls_bit64 bb = ast_get_child2(p, b);
+                    or (bb != 0) {
+                        or (body_has_stop_or(p, bb) == 1) { return 0; };
+                    };
+                };
+            };
+            j = j + 1;
+        }
+        j = 0;
+        loop (; j < nb ; ; ;) {
+            ls_bit64 br = ast_child(p, n, j);
+            or (br != 0) {
+                or (ast_get_kind(p, br) == AST_OR_BRANCH) {
+                    ls_bit64 cnd = ast_get_child1(p, br);
+                    ls_bit64 bdy = ast_get_child2(p, br);
+                    or (expr_truthy_const(p, cnd) == 1 && stmt_always_exits(p, bdy) == 1) {
+                        return 1;
+                    };
+                };
+            };
+            j = j + 1;
+        }
+        return 0;
+    };
+    return 0;
+}
+
+ls_bit64 find_fallthrough_stmt(Parser *p, ls_bit64 node){
+    or (node == 0) { return 0; };
+    ls_bit64 kind = ast_get_kind(p, node);
+    or (kind == AST_BLOCK) {
+        ls_bit64 fn = ast_child_count(p, node);
+        or (fn <= 0) { return 0; };
+        ls_bit64 fi = 0;
+        loop (; fi < fn ; ; ;) {
+            or (stmt_always_exits(p, ast_child(p, node, fi)) == 1) { return 0; };
+            fi = fi + 1;
+        }
+        ls_bit64 last = ast_child(p, node, fn - 1);
+        ls_bit64 inner = find_fallthrough_stmt(p, last);
+        or (inner != 0) { return inner; };
+        return last;
+    };
+    or (kind == AST_IF) { return node; };
+    or (kind == AST_OR_CHAIN) { return node; };
+    return node;
+}
 ls_bit64 control_build_block(IrBuilder *ib, ls_bit64 ast_id);
 
 
@@ -9792,6 +9939,9 @@ ls_bit64 control_parse_for(Parser *p)
     ls_bit64 body = control_parse_block(p);
     or (body == 0) { return 0; };
 
+    // ★ 2026-12-04：标记「刚解析完 loop」，parse_stmt 下一条见裸 ';' 报精准错误
+    p.just_closed_loop = 1;
+
     ls_bit64 nid = ast_new(p,AST_FOR, line, col);
     or (init != 0)  { ast_set_child1(p, nid, init); };
     or (cond != 0)  { ast_set_child2(p, nid, cond); };
@@ -9901,6 +10051,24 @@ ls_bit64 control_parse_stmt(Parser *p);
 ls_bit64 control_parse_stmt(Parser *p){
 
     ls_bit64 k = tok_cur_kind(p);
+
+    // ★ 2026-12-04：`loop (...) { ... };` —— loop 后多写的 ';'。
+    //   loop 刚结束、紧跟裸 ';' 时就地拦截，精准指到该分号。
+    or (p.just_closed_loop == 1) {
+        p.just_closed_loop = 0;
+        or (k == TOK_SEMI) {
+            ls_bit64 hs_len_l = 128;
+            ls_mem *hs_mb_l = ls_ar_alloc_t(hs_len_l + 1);
+            ls_bit64 hs_p_l = hs_mb_l;
+            ls_memcpy(hs_p_l + 0, "loop (...) { ... } 本身已是完整语句，尾部不要加分号： ", 71);
+            ls_memcpy(hs_p_l + 71, "  ✗ loop (...) { ... }; ", 26);
+            ls_memcpy(hs_p_l + 97, "  ✓ loop (...) { ... }", 24);
+            ls_memcpy(hs_p_l + 121, "", 1);
+            err_parser_set_ex(p, tok_cur_line(p), tok_cur_col(p),
+                              "loop 循环体后不能写 ';'", 29, hs_p_l, 121);
+            return 0;
+        };
+    };
 
     or (k == TOK_KW_CONST)   { return control_parse_stmt_const(p); };
     or (k == TOK_LBRACE)     { return control_parse_block(p); };
@@ -16208,6 +16376,7 @@ Parser *parser_new(ls_bit64 src, ls_bit64 src_len, ls_bit64 init_cap){
     p.err_msg_ptr = 0;
     p.err_msg_len = 0;
     p.status = 0;
+    p.just_closed_loop = 0;
 
     ls_bit64 acap = init_cap;
     ls_bit64 abytes = acap * 8;
