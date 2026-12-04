@@ -2775,6 +2775,23 @@ ls_bit64 type_is_builtin_name(ls_bit64 sp, ls_bit64 len){
     or (util_str_eq(sp, len, "ls_bit512", 9)) { return 1; };
     or (util_str_eq(sp, len, "ls_bit512_symbol", 16)) { return 1; };
     or (util_str_eq(sp, len, "ls_bit64_bit64", 14)) { return 1; };
+    // 归一化别名（type_from_ast 会把它们归到上面这些，本身也属已知类型）
+    or (util_str_eq(sp, len, "ls_bit1_bit8_bit23", 18)) { return 1; };
+    or (util_str_eq(sp, len, "ls_bit1_bit11_bit52", 19)) { return 1; };
+    // ls_mem：内存类型（type_parse_decl 有专门分支），也是已知类型
+    or (util_str_eq(sp, len, "ls_mem", 6)) { return 1; };
+    return 0;
+}
+
+// 类型名是否「已知」：内建/别名 OR 符号表里注册为 SYM_TYPE（struct/enum/typedef）
+ls_bit64 type_name_is_known(Parser *p, SymTab *st, ls_bit64 name_ptr, ls_bit64 name_len){
+    or (type_is_builtin_name(name_ptr, name_len) == 1) { return 1; };
+    or (st == 0) { return 1; };   // 无符号表不校验（避免误报）
+    ls_bit64 sj = symtab_lookup_global(st, name_ptr, name_len);
+    or (sj < st.n_syms) {
+        ls_bit64 *sk[] = st.sym_kind;
+        or (sk[sj] == SYM_TYPE) { return 1; };
+    };
     return 0;
 }
 
@@ -3545,6 +3562,22 @@ ls_bit64 var_array_struct_check_decl_local(Sema *s, Parser *p, ls_bit64 stmt){
     //   形参 / 局部变量 / 常量，无论嵌套多少层都不许重名；也不许与全局同名。
     symtab_check_redecl_local(s, p, stmt, name_ptr, name_len, vtype, kind);
 
+    // ★ 未定义类型拦截（对齐 C 版 sema.c resolve_type 返回 NULL → "声明没有找到"）
+    or (vtype != 0 && ast_get_kind(p, vtype) == AST_TYPE) {
+        ls_bit64 tn_ptr = ast_get_name_ptr(p, vtype);
+        ls_bit64 tn_len = ast_get_name_len(p, vtype);
+        or (type_name_is_known(p, s.st, tn_ptr, tn_len) == 0) {
+            ls_bit64 mb = ls_alloc(512);
+            ls_memcpy(mb, "声明没有找到 '", 20);
+            ls_memcpy(mb + 20, tn_ptr, tn_len);
+            ls_memcpy(mb + 20 + tn_len, "'", 1);
+            ls_bit64 *raw[] = mb;
+            raw[21 + tn_len] = 0;
+            err_sema_add(s, ast_get_line(p, vtype), ast_get_col(p, vtype),
+                           mb, 21 + tn_len);
+        };
+    };
+
     symtab_insert(s.st, kind, name_ptr, name_len, stmt, vtype, const_val, has_const);
 
     /* 变量契约 T x = @(P)(E);
@@ -3579,6 +3612,22 @@ ls_bit64 var_array_struct_check_decl_s1(Parser *p, SymTab *st, ls_bit64 d){
      *   否则 check_member_t 拿不到变量类型 → 全部误报
      *   "member access on non-struct"。 */
     ls_bit64 vtype = ast_get_child1(p, d);
+    // ★ 未定义类型拦截（对齐 C 版 sema.c resolve_type 返回 NULL → "声明没有找到"）
+    //   类型节点名既非内建/别名、也不在符号表注册为 SYM_TYPE → 报错
+    or (vtype != 0 && ast_get_kind(p, vtype) == AST_TYPE) {
+        ls_bit64 tn_ptr = ast_get_name_ptr(p, vtype);
+        ls_bit64 tn_len = ast_get_name_len(p, vtype);
+        or (type_name_is_known(p, st, tn_ptr, tn_len) == 0) {
+            ls_bit64 mb = ls_alloc(512);
+            ls_memcpy(mb, "声明没有找到 '", 20);
+            ls_memcpy(mb + 20, tn_ptr, tn_len);
+            ls_memcpy(mb + 20 + tn_len, "'", 1);
+            ls_bit64 *raw[] = mb;
+            raw[21 + tn_len] = 0;
+            err_parser_set(p, ast_get_line(p, vtype), ast_get_col(p, vtype),
+                           mb, 21 + tn_len);
+        };
+    };
     symtab_insert(st, kind, name_ptr, name_len, d, vtype, const_val, has_const);
     return 0;
 }
@@ -7716,6 +7765,9 @@ TypeStr *expr_operator_check_addr(Sema *s, Parser *p, ls_bit64 id){
 // ============================================================
 // expr_check（递归推类型）
 // ============================================================
+// 前向声明：常量折叠（定义在文件后部），供 check_binary 的除零判定使用
+ls_bit64 operator_fold_const_int(Parser *p, ls_bit64 ast_id, ls_bit64 *out);
+
 TypeStr *expr_operator_check_binary(Sema *s, Parser *p, ls_bit64 id){
     ls_bit64 lhs_id = ast_get_child1(p, id);
     ls_bit64 rhs_id = ast_get_child2(p, id);
@@ -7723,6 +7775,24 @@ TypeStr *expr_operator_check_binary(Sema *s, Parser *p, ls_bit64 id){
 
     TypeStr *lhs = expr_check(s, p, lhs_id);
     TypeStr *rhs = expr_check(s, p, rhs_id);
+
+    // ★ 除零 / 模零编译期拦截（对齐 C 版 sema.c check_div_const_guard §1.3）
+    //   除数折成常量且 == 0 → 报错（会产生除零异常）；折不出来=运行期值→放行
+    or (op == AST_OP_DIV || op == AST_OP_MOD) {
+        ls_bit64 dv = 0;
+        or (operator_fold_const_int(p, rhs_id, &dv) == 1) {
+            or (dv == 0) {
+                or (op == AST_OP_DIV) {
+                    err_sema_add(s, ast_get_line(p, id), ast_get_col(p, id),
+                                   "除数为 0，编译期已可判定（会产生除零异常）", 62);
+                };
+                or (op == AST_OP_MOD) {
+                    err_sema_add(s, ast_get_line(p, id), ast_get_col(p, id),
+                                   "取模数为 0，编译期已可判定（会产生除零异常）", 65);
+                };
+            };
+        };
+    };
 
     or (op == AST_OP_EQ || op == AST_OP_NE || op == AST_OP_LT || op == AST_OP_GT ||
         op == AST_OP_LE || op == AST_OP_GE || op == AST_OP_LAND || op == AST_OP_LOR) {
