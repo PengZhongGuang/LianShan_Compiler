@@ -2276,7 +2276,7 @@ ls_bit64 symtab_insert(SymTab *st,
     return idx;
 }
 // ============================================================
-// symtab_insert5：5 参数版本（绕自举编译器 IR_PARAM 6+ 栈传 bug）
+// symtab_insert5：5 参数版本（过多实参走栈传递，拆成少量参数更稳）
 // 只插 kind / name / node，其余字段用 setter 补
 // ============================================================
 ls_bit64 symtab_insert5(SymTab *st,
@@ -2436,7 +2436,7 @@ ls_bit64 symtab_set_const(SymTab *st, ls_bit64 idx,
     return 0;
 }
 
-// Bug C：补模块级数组维度数（3 参数；0 = 非数组）
+// 写模块级数组维度数（3 参数；0 = 非数组）
 ls_bit64 symtab_set_dims_n(SymTab *st, ls_bit64 idx, ls_bit64 ndn){
     ls_bit64 *sdn[] = st.sym_dims_n;
     sdn[idx] = ndn;
@@ -3392,15 +3392,6 @@ ls_bit64 var_array_struct_check_decl_local(Sema *s, Parser *p, ls_bit64 stmt){
     ls_bit64 kind = SYM_VAR;
     or (is_const == 1) { kind = SYM_CONST; };
 
-    // 局部变量重名检测：**暂未启用**
-    //   生产的 unkC（旧二进制）能检出，说明 main.ls 里没有真的同层重名；
-    //   但新编出的自举编译器会误报（4696/6316 行，两行本身是合法的
-    //   or 块内声明 / 结构体成员变量）。
-    //   根因线索：SymTab 的作用域链（scope_start/scope_end）在
-    //   control_check_block 反复 push/pop 后不可靠，scope_end 只在 pop 时写，
-    //   而「or 链各分支」的 push/pop 并不严格配对。
-    //   要启用必须先修作用域链，再用本文件自举验证。
-
     symtab_insert(s.st, kind, name_ptr, name_len, stmt, vtype, const_val, has_const);
 
     /* 变量契约 T x = @(P)(E);
@@ -3780,11 +3771,6 @@ ls_bit64 var_lookup_idx(IrBuilder *ib, ls_bit64 name_ptr, ls_bit64 name_len){
         ls_bit64 start = ss[d];
         ls_bit64 end = ib.n_vars;
 
-        //调试发现问题，自举时，所以屏蔽
-        // or (d < ib.n_scopes - 1) {
-        //     end = se[d];
-        // };
-
         ls_bit64 j = end;
         loop (; j > start ; ; ;) {
             j = j - 1;
@@ -3936,7 +3922,7 @@ ls_bit64 array_assign_build_local(IrBuilder *ib, ls_bit64 arr_id,
     return 0;
 }
 // ============================================================
-// Bug C 配套：下标赋值的两个小判定/构造（从 control_assign_build 抽出）
+// 下标赋值的两个小判定/构造（从 control_assign_build 抽出）
 // 目的：control_assign_build 太大，局部变量栈槽复用会互相污染，
 //       把这段逻辑拆成独立函数，各自栈帧独立。
 // ============================================================
@@ -6082,8 +6068,31 @@ ls_bit64 func_expr_build_printf(IrBuilder *ib, ls_bit64 ast_id){
                     i = i + 1;
                     seg_start = i;
                 };
-                or (c2 != 100 && c2 != 120) {
-                    // 不支持的描述符（%s 暂不支持）
+                or (c2 == 115) {   // 's'
+                    // ls_printf 的 %s：编译期拆成 ls_strlen + ls_print_str
+                    // p 指针取实参值，len = ls_strlen(p)（运行期扫到 '\0'）
+                    or (arg_idx >= n_args) {
+                        ib.status = 1;
+                        return 0 - 1;
+                    };
+                    ls_bit64 arg_id = ast_child(p, ast_id, arg_idx);
+                    ls_bit64 arg_v = expr_build(ib, arg_id);
+                    or (arg_v < 0) { return 0 - 1; };
+                    // 调 ls_strlen(arg) 求长度
+                    ir_emit_param(ib, ib.current_func, 0, arg_v);
+                    ls_bit64 len_dst = ir_new_vreg(ib, ib.current_func);
+                    ir_emit_call(ib, ib.current_func, len_dst, "ls_strlen", 9);
+                    // 调 ls_print_str(ptr, len)
+                    ir_emit_param(ib, ib.current_func, 0, arg_v);
+                    ir_emit_param(ib, ib.current_func, 1, len_dst);
+                    ls_bit64 dst = ir_new_vreg(ib, ib.current_func);
+                    ir_emit_call(ib, ib.current_func, dst, "ls_print_str", 12);
+                    arg_idx = arg_idx + 1;
+                    i = i + 1;
+                    seg_start = i;
+                };
+                or (c2 != 100 && c2 != 120 && c2 != 115) {
+                    // 不支持的描述符
                     ib.status = 1;
                     return 0 - 1;
                 };
@@ -6841,7 +6850,7 @@ ls_bit64 expr_build_ident(IrBuilder *ib, ls_bit64 ast_id){
             or (sk[j] == SYM_VAR) {
                 ls_bit64 ga = ir_new_vreg(ib, ib.current_func);
                 ir_emit_global(ib, ib.current_func, ga, name_ptr, name_len);
-                // Bug C 修复：模块级数组裸名 = 数组首地址（不 LOAD）
+                // 模块级数组裸名 = 数组首地址（不 LOAD）
                 // 判据用 sym_dims_n（对齐 C 版 sym->array_dims_n > 0）
                 // 注意：st 是结构体指针，st.xxx 会被编成 st[0].xxx，必须先转指针再解引用
                 // sym_dims_n 的真实偏移是 168（不能写死成 sym_type_str_len 的 120）。
@@ -12441,7 +12450,7 @@ ls_bit64 ir_module_collect_type_decls(IrBuilder *ib, ls_bit64 mid, ls_bit64 ast_
                     ls_bit64 asz = array_get_size(p, type_id);
                     or (asz > 0) { tsize = asz * 8; };
                 };
-                // Bug C 修复：记录模块级数组维度数，供 expr_build_ident 判断「裸名 = 首地址」
+                // 记录模块级数组维度数，供 expr_build_ident 判断「裸名 = 首地址」
                 ls_bit64 ndn = 0;
                 or (type_id != 0 && ast_get_kind(p, type_id) == AST_TYPE) {
                     ndn = array_get_n_dims(p, type_id);
