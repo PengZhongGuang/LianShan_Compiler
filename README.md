@@ -3,7 +3,7 @@
 连山（LianShan / 「无名语言」）编译器的**生产版**：用自举产物 `unkC3` 把
 `src/main.ls` 编译成 macOS x86_64 可执行文件。本目录是「拆除脚手架后」的最终形态。
 
-> 本文件对应《发布前工作清单》任务 6。Known Limitations 与清单待办一一对应。
+> 发布前工作清单已全部完成（2026-12-05）。当前未完成项见 `docs/技术债.md`。
 
 ---
 
@@ -27,7 +27,7 @@
 | `src/platform/` | 平台门面 `ls_platform.ls` + x86_64 macOS 实现 |
 | `src/platform_asm/` | 系统调用 / mmap / io 汇编桥接 |
 | `tests/` | 回归套件（见 §4） |
-| `docs/` | 发布清单、技术债、核实对照等 |
+| `docs/` | 技术债（未完成项）、核实对照等 |
 | `unkC` | 自举起点（L2，引导器，不入库时从 git 恢复） |
 | `unkC3` | ★ 发布产物（L3 自举产物，部署到用户） |
 | `build/` | 构建中间产物 |
@@ -144,4 +144,4 @@ make test-h1       # 只跑 h1 兼容层锁
 
 ---
 
-*本 README 与 `docs/发布前工作清单.md` 的任务状态保持同步；Limitations 与待办一一对应。*
+*Limitations 与 `docs/技术债.md`（仅保留未完成项）保持一致。*
