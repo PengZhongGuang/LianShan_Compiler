@@ -67,6 +67,12 @@ bitSort AstFlags {
     AST_FLAG_FUNC_IS_EXTERN         = 4,        /* bit 2：extern（1<<2） */
     AST_FLAG_FUNC_IS_OPEN           = 8,        /* bit 3：open 导出（1<<3） */
     AST_FLAG_FUNC_HAS_ENSURE_RET    = 4096,     /* bit 12：ENSURE 声明了返回值名（1<<12） */
+    /* ★ 2026-12-05（爸爸定的 ENSURE 语义）：ENSURE 条件首个标识符 = 返回值变量名。
+       编译器自动在函数作用域**最前**给它建一个同返回类型的变量（不声明也可见），
+       函数体里直接赋值；`return 必须返回 r`。
+       与 C 版差异：C 版 ret_type 是 AST_TYPE、进不了 is_void 判断 → 重复报
+       「函数可能未返回值」。这里先标 void 消掉误报，真实返回类型逻辑不变。 */
+    AST_FLAG_FUNC_ENSURE_RET_IMPLICIT = 8192,   /* bit 13（1<<13） */
 
     /* AST_STRUCT_DECL / AST_ENUM_DECL / AST_TYPEDEF_DECL 共用 */
     AST_FLAG_OPEN_IS_OPEN           = 1,        /* bit 0：open 导出（1<<0） */
@@ -410,7 +416,7 @@ extern ls_bit64 ls_read(ls_bit64 fd, ls_bit64 buf, ls_bit64 len);
 extern ls_bit64 ls_close(ls_bit64 fd);
 extern ls_bit64 ls_argv_at(ls_bit64 argv, ls_bit64 i);
 extern ls_bit64 ls_arena_init(ls_bit64 size);
-extern ls_bit64 ls_arena_reset_t();   /* v2.0：清 TRANSIENT 层（rt_ar_reset_transient 的对外跳板） */
+extern ls_bit64 ls_arena_reset_t(); 
 extern ls_bit64 ls_print_uint(ls_bit64 x);
 extern ls_bit64 ls_emit_print_str(ls_bit64 s_ptr);
 extern ls_bit64 ls_print_str_fd(ls_bit64 fd, ls_bit64 p, ls_bit64 n);
@@ -872,7 +878,7 @@ ls_bit64 g_contract_strict = 0;
 /* 当前函数 ENSURE 返回值名（AST_IDENT 节点 id，0 = 无）
    parser 在进入函数体前设置，出体后清 0。
    用于变量声明时重名早报（不等于 IR 阶段的 var_insert）。 */
-ls_bit64 g_cur_ensure_ret = 0;
+/* 2026-12-05：g_cur_ensure_ret 已废弃删除 —— C 版 ENSURE 无「返回值名变量」概念 */
 
 // ------------------------------------------------------------
 // 语法 v2 伪函数 5 段结构
@@ -943,9 +949,7 @@ const ls_bit64 DIAG_CAP = 2048;
  * 前缀：util_，跨类：无（纯函数，不依赖任何层）
  */
 
-// ============================================================
 // 扩容
-// ============================================================
 ls_mem *util_arr_grow(ls_bit64 old, ls_bit64 old_bytes, ls_bit64 new_bytes){
     ls_mem *np = ls_alloc(new_bytes);
     or (old != 0 && old_bytes > 0) {
@@ -983,9 +987,7 @@ ls_bit64 util_char_is_alpha(ls_bit64 c){
     or (c == 95)             { return 1; };  /* '_' */
     return 0;
 }
-// ============================================================
 // 字符判断（参数 c 是 ASCII 字符码，不是 TokenKind）
-// ============================================================
 ls_bit64 util_char_is_digit(ls_bit64 c){
     or (c >= 48 && c <= 57) { return 1; };   /* '0'-'9' */
     return 0;
@@ -1293,6 +1295,7 @@ ls_bit64 util_token_ensure_cap(Parser *p){
  * 前缀：ast_，跨类：无
  */
 
+
 ls_bit64 ast_add_child(Parser *p, ls_bit64 id, ls_bit64 child){
     ls_bit64 *acs[] = p.ast_children_start;
     ls_bit64 *acc[] = p.ast_children_count;
@@ -1331,9 +1334,7 @@ ls_bit64 ast_child_count(Parser *p, ls_bit64 id){
     return acc[id];
 }
 
-// ============================================================
 // AST 扩容
-// ============================================================
 ls_bit64 ast_ensure_cap(Parser *p){
     or (p.ast_count < p.ast_cap) { return 0; };
     ls_bit64 ncap = p.ast_cap * 2;
@@ -1409,9 +1410,7 @@ ls_bit64 ast_get_kind(Parser *p, ls_bit64 id){
     return v;
 }
 
-// ============================================================
 // AST getter
-// ============================================================
 ls_bit64 ast_get_line(Parser *p, ls_bit64 id){
     ls_bit64 a[] = p.ast_line;
     return a[id];
@@ -1434,9 +1433,7 @@ ls_bit64 ast_load_at(ls_bit64 base, ls_bit64 k){
     return b[k];
 }
 
-// ============================================================
 // AST 节点创建 / 填充
-// ============================================================
 ls_bit64 ast_new(Parser *p, ls_bit64 kind, ls_bit64 line, ls_bit64 col){
     ast_ensure_cap(p);
     ls_bit64 id = p.ast_count;
@@ -1538,10 +1535,8 @@ ls_bit64 ast_set_op(Parser *p, ls_bit64 id, ls_bit64 v){
     ao[id] = v;
     return 0;
 }
-// ============================================================
-// AST 数组维度读写
-// ============================================================
 
+// AST 数组维度读写
 // 设置节点第 k 维大小（k = 0..7）
 // 如果块未分配，分配 64 字节并清零
 // 自举坑：这里必须用真实的指针形参接收基址再下标记。
@@ -1554,11 +1549,14 @@ ls_bit64 ast_store_at(ls_bit64 base, ls_bit64 k, ls_bit64 v){
     b[k] = v;
     return 0;
 }
+
+
 /*
  * 区 3：词法记号
  * 边界：Token SoA 读写、当前/前瞻记号访问、前进/期望
  * 前缀：tok_，跨类：无
  */
+
 
 ls_bit64 tok_advance(Parser *p){
     or (p.tok_pos < p.tok_count) { p.tok_pos = p.tok_pos + 1; };
@@ -1573,9 +1571,7 @@ ls_bit64 tok_cur_int(Parser *p){
     return tok_get_int(p, p.tok_pos);
 }
 
-// ============================================================
 // Token 当前 / 前进
-// ============================================================
 ls_bit64 tok_cur_kind(Parser *p){
     or (p.tok_pos >= p.tok_count) { return 0; };
     return tok_get_kind(p, p.tok_pos);
@@ -1649,9 +1645,7 @@ ls_bit64 tok_peek_kind(Parser *p, ls_bit64 off){
     return tok_get_kind(p, idx);
 }
 
-// ===========================================================
 // 追加 Token（8 参数）
-// ============================================================
 ls_bit64 tok_push(Parser *p, ls_bit64 kind, ls_bit64 offset,
                     ls_bit64 line, ls_bit64 col, ls_bit64 int_val){
     util_token_ensure_cap(p);
@@ -1682,9 +1676,7 @@ ls_bit64 tok_set_str(Parser *p, ls_bit64 idx, ls_bit64 str_ptr, ls_bit64 str_len
     tok_store_at(p.tok_str_len, idx, str_len);
     return 0;
 }
-// ============================================================
 // Token SoA getter
-// ============================================================
 // 自举坑：`ls_bit64 *tk[] = p.tok_kind; return tk[i];` 在 h1 里会把
 // 数组名当「值」用（tk 自增 0 次没问题，但下标记常量折叠会出错），
 // 生成的机器码是 imul $0, i 再 add base → 永远读 tk[0]。
@@ -2320,14 +2312,10 @@ ls_bit64 symtab_insert5(SymTab *st,
 // SymTab 操作
 // KIND 编号用 enum SymbolKind（SYM_NONE / SYM_VAR / SYM_PARAM / SYM_FUNC / SYM_TYPE / SYM_CONST）
 // ============================================================
-
 // 插入符号。返回插入的 sym 索引。
 // kind 是 SymbolKind：SYM_VAR / SYM_PARAM / SYM_FUNC / SYM_TYPE / SYM_CONST
-
 // 查全局 scope（scope 0）。返回 sym 索引；未找到返回 st.n_syms。
-
 // 从内层到外层查符号。返回 sym 索引；未找到返回 st.n_syms。
-
 // KIND 名（对齐 C 版 ls_symbol_kind_name）
 ls_bit64 symtab_kind_name(ls_bit64 kind){
     or (kind == SYM_NONE)  { return "NONE"; };
@@ -2552,6 +2540,8 @@ ls_bit64 symtab_var_scope_push(IrBuilder *ib){
     ib.n_scopes = idx + 1;
     return 0;
 }
+
+
 /*
  * 区 6：类型
  * 边界：类型构造、类型相等/兼容、类型位宽、类型符号性、内置类型判定
@@ -2631,8 +2621,12 @@ ls_bit64 type_compat(TypeStr *a, TypeStr *b){
 ls_bit64 type_compat_strict(TypeStr *a, TypeStr *b);
 
 
-/* 函数实参用：比 type_compat 严格 —— ls_bool 不能当数值实参传
- *   对齐 C 版 types_compatible 对 "ls_bool" vs "ls_bit64" 返回 false。 */
+/* 
+ * 函数实参用：比 type_compat 严格 —— ls_bool 不能当数值实参传
+ * 对齐 C 版 types_compatible 对 "ls_bool" vs "ls_bit64" 返回 false。 
+ */
+
+
 ls_bit64 type_compat_strict(TypeStr *a, TypeStr *b){
     or (a == 0 || b == 0) { return 1; };
     or (type_compat(a, b) != 1) { return 0; };
@@ -3024,6 +3018,8 @@ ls_bit64 type_parse_decl(Parser *p){
     };
     return tid__3;
 }
+
+
 /*
  * 区 7：变量
  * 边界：变量声明解析/检查/构建、变量查找、变量类型登记、var_map（局部变量 → vreg 映射）
@@ -3650,18 +3646,6 @@ ls_bit64 var_array_struct_parse_decl_c_style(Parser *p ,ls_bit64 is_const){
     ls_bit64 name_len = tok_cur_str_len(p);
     tok_advance(p);
 
-    /* 函数体内不可重复声明 ENSURE 返回值名 */
-    or (g_cur_ensure_ret != 0) {
-        or (ast_get_name_len(p, g_cur_ensure_ret) == name_len) {
-            or (util_str_eq(ast_get_name_ptr(p, g_cur_ensure_ret), name_len,
-                            name_ptr, name_len) == 1) {
-                err_parser_set(p, line, col,
-                    "已在函数名前 ENSURE 中声明返回变量，函数体内不可重复声明", 66);
-                return 0;
-            };
-        };
-    };
-
     /* 数组维度 name[N][M] 或 name[]（存到 AST_TYPE） */
     ls_bit64 d_dims[8];
     ls_bit64 d_di = 0;
@@ -3761,18 +3745,6 @@ ls_bit64 var_array_struct_parse_decl_c_style_no_semi(Parser *p,ls_bit64 is_const
     ls_bit64 name_ptr = tok_cur_str_ptr(p);
     ls_bit64 name_len = tok_cur_str_len(p);
     tok_advance(p);
-
-    /* 函数体内不可重复声明 ENSURE 返回值名 */
-    or (g_cur_ensure_ret != 0) {
-        or (ast_get_name_len(p, g_cur_ensure_ret) == name_len) {
-            or (util_str_eq(ast_get_name_ptr(p, g_cur_ensure_ret), name_len,
-                            name_ptr, name_len) == 1) {
-                err_parser_set(p, line, col,
-                    "已在函数名前 ENSURE 中声明返回变量，函数体内不可重复声明", 66);
-                return 0;
-            };
-        };
-    };
 
     loop (; tok_cur_kind(p) == TOK_LBRACKET ; ; ;) {
         tok_advance(p);
@@ -4025,11 +3997,17 @@ ls_bit64 var_set_struct(IrBuilder *ib, ls_bit64 var_idx, ls_bit64 struct_sym){
     vss[var_idx] = struct_sym + 1;
     return 0;
 }
+
+
+
 /*
  * 区 8：数组
  * 边界：数组维度存取、下标解析/检查/构建、数组元素地址、数组赋值
  * 前缀：array_，跨类：array_expr_*（数组+表达式）、array_assign_*（数组+赋值）
  */
+
+
+
 // 模块级数组下标赋值：g_arr[i] = rhs
 // 返回 1 = 处理完成；0 = 不是模块级数组（交给调用方报错）
 ls_bit64 array_assign_build_global(IrBuilder *ib, ls_bit64 arr_id,
@@ -4532,6 +4510,8 @@ ls_bit64 array_set_size(Parser *p, ls_bit64 id, ls_bit64 sz){
     asz[id] = sz;
     return 0;
 }
+
+
 /*
  * 区 9：结构体与枚举
  * 边界：bitGroup/bitSort 解析、字段访问、成员地址、枚举值、类型别名
@@ -5095,18 +5075,6 @@ ls_bit64 struct_typename_has(Parser *p, ls_bit64 name_ptr, ls_bit64 len){
     loop (; i < p.n_type_names ; ; ;) {
         ls_bit64 *ptrs[] = p.type_name_ptrs;
         ls_bit64 *lens[] = p.type_name_lens;
-
-//        or (ptrs[i] == 0) { i = i + 1; };   // ← 跳过空槽
-//        or (lens[i] == len && util_str_eq(ptrs[i], lens, name_ptr, len) == 1) {
-//ls_emit_print_str("HIT i=");
-//ls_print_int(i);
-//ls_print_ln();
-//            return 1;
-//        };
-
-
-
-
         ls_bit64 pi = ptrs[i];
         ls_bit64 li = lens[i];
         or (li == len) {
@@ -5121,11 +5089,14 @@ ls_bit64 struct_typename_has(Parser *p, ls_bit64 name_ptr, ls_bit64 len){
     }
     return 0;
 }
+
+
 /*
  * 区 10：函数
  * 边界：函数声明解析/检查/构建、参数处理、函数签名、函数调用、协议调用、穿透扫描
  * 前缀：func_，跨类：func_expr_*（函数+表达式）
  */
+
 
 ls_bit64 func_build(IrBuilder *ib, ls_bit64 ast_id);
 
@@ -5169,10 +5140,13 @@ ls_bit64 func_build(IrBuilder *ib, ls_bit64 ast_id){
     symtab_var_scope_push(ib);
 
     func_build_params(ib, ast_id, fid);
-    /* ENSURE 隐式返回值变量（类型同返回类型） */
+    /* ENSURE 隐式返回值变量（类型同返回类型）
+       ★ 2026-12-05（爸爸定的语义）：ENSURE 条件首标识符 = 返回值变量名，
+         在这里建一个初始 0 的 vreg 登记进 var_map，函数体可直接赋值使用；
+         return 处先求 ENSURE 守卫（读的就是这个 vreg），再返回 return 的表达式。 */
     or (1) {
-        ls_bit64 ef = ast_get_flags(p, ast_id);
-        or ((ef & AST_FLAG_FUNC_HAS_ENSURE_RET) != 0) {
+        ls_bit64 ens_n = ast_get_child4(p, ast_id);
+        or (ens_n != 0) {
             ls_bit64 rn = ast_get_child5(p, ast_id);
             or (rn != 0) {
                 ls_bit64 rv = ir_new_vreg(ib, fid);
@@ -5449,14 +5423,14 @@ ls_bit64 func_check_body(Sema *s, Parser *p, ls_bit64 d){
     /* ENSURE 隐式返回值变量登记进 sema 作用域
        类型 = 函数返回类型（直接复用 AST_TYPE 节点，与普通变量一致） */
     or (1) {
-        ls_bit64 ef = ast_get_flags(p, d);
-        or ((ef & AST_FLAG_FUNC_HAS_ENSURE_RET) != 0) {
-            ls_bit64 rn = ast_get_child5(p, d);
-            ls_bit64 rt = ast_get_child3(p, d);
-            or (rn != 0) {
-                symtab_insert(s.st, SYM_VAR, ast_get_name_ptr(p, rn),
-                              ast_get_name_len(p, rn), rn, rt, 0, 0);
-            };
+        /* ★ 2026-12-05：判据从 flag 改为「child4 有 ENSURE 条件 && child5 有名」，
+           因为 flag 留给「sema 已处理过」用（见 check_func 的 void 放宽）。 */
+        ls_bit64 ens_n = ast_get_child4(p, d);
+        ls_bit64 rn = ast_get_child5(p, d);
+        ls_bit64 rt = ast_get_child3(p, d);
+        or (ens_n != 0 && rn != 0 && rt != 0) {
+            symtab_insert(s.st, SYM_VAR, ast_get_name_ptr(p, rn),
+                          ast_get_name_len(p, rn), rn, rt, 0, 0);
         };
     };
 
@@ -6045,12 +6019,15 @@ ls_bit64 s41_ensure_guard(IrBuilder *ib, ls_bit64 fn_node){
        C 版 build_return 就是直接看 current_func_node->u.func.ensure_cond。 */
     ls_bit64 ens = ast_get_child4(p, fn_node);
     or (ens == 0) { return 0; };
-    /* ★ 2026-12-04（对齐 C 版 ENSURE 求值时机）：契约条件在**返回值写入隐式变量之后**
-       求值。调用点 s41_return_ensure 已先 s41_set_ret_val，这里直接 expr_build。
-       ⚠️ 关键：expr_build 会走 var_lookup 查局部变量，而 ENSURE 条件里出现的
-         形参（如 `b != 0 && a / b > 0`）必须在 var_map 里查得到；否则会落到
-         全局 GLOBAL 读出 0 → 契约恒失败。var_lookup 的循环体内声明变量 bug 已修。 */
+    /* ★ 2026-12-05（对齐 C 版语义 + C 版报错）：
+       ENSURE 条件是**普通谓词表达式**，在 return 时对当前作用域求值。
+       谓词里只能引用**形参/局部变量**（C 版同款：build_ident 找不到就报错）。
+       本次顺手把 C 版那句报错对齐过来（`build_ident 未找到 'x'`），
+       不再默默落到 GLOBAL=0 让契约恒真/恒假。 */
+    ls_bit64 nv0 = ib.n_vars;
     ls_bit64 cond_v = expr_build(ib, ens);
+    /* 撤销求值期间可能临时插入的绑定（目前 expr_build 不插入，防御性保留） */
+    ib.n_vars = nv0;
     or (cond_v >= 0) { s4_emit_guard(ib, cond_v, ens); };
     return 1;
 }
@@ -6698,12 +6675,11 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
         ensure_expr = expr_parse(p);
         or (ensure_expr == 0) { return 0; };
         tok_expect(p, TOK_RPAREN, "expected ')' after ENSURE 表达式", 34);
+        /* ★ 2026-12-05（对齐 C 版 sema.c:4135 / ir_builder.c:6831）：
+           C 版的 ENSURE 条件是**普通谓词表达式**，在 return 处直接求值，
+           没有「返回值名变量」的概念。条件首标识符可以是形参
+           （如 `b != 0 && a / b > 0`），因此这里**不要求**首标识符是返回值名。 */
         ensure_ret_name = ensure_first_ident(p, ensure_expr);
-        or (ensure_ret_name == 0) {
-            err_parser_set(p, line, col,
-                "ENSURE 第一个标识符必须是返回值名", 36);
-            return 0;
-        };
     };
 
     /* 返回类型 */
@@ -6759,8 +6735,10 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
     or (is_open != 0)   { f0 = f0 + AST_FLAG_FUNC_IS_OPEN; };
     ast_set_flags(p, fid, f0);
     ast_set_child3(p, fid, ret_type);   // 存 ret_type
-    or (ensure_expr != 0) { ast_set_child4(p, fid, ensure_expr); };
-    or (ensure_ret_name != 0) { ast_set_child5(p, fid, ensure_ret_name); };
+    /* ★ 2026-12-05：child4/child5 都显式写（可为 0）。
+       malloc 不清零，不写就会留着垃圾 id，被后续「有 ENSURE」分支当节点读。 */
+    ast_set_child4(p, fid, ensure_expr);
+    ast_set_child5(p, fid, ensure_ret_name);
 
     /* ★ 2026-12-04 修：ensure_ret_name 是「先解析出来的 AST_IDENT 节点 id」，
        但 ast_set_child5 是**按字段写**（不是按位置追加子节点），所以它不在子节点
@@ -6867,8 +6845,7 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
     /* ---- ENSURE 契约登记（参数解析完成后）---- */
     /* ★ 2026-12-04（移植自举版 2830c4c）：确保条件 AST 挂到 child4、返回值名挂到 child5。
        构造函数时若 ENSURE 解析发生在别处，这里兜底补齐。 */
-    or (ensure_expr != 0) { ast_set_child4(p, fid, ensure_expr); };
-    or (ensure_ret_name != 0) { ast_set_child5(p, fid, ensure_ret_name); };
+    ast_set_child4(p, fid, ensure_expr);
     /* ★ 2026-12-04（对齐自举版 2830c4c）：
        ① 不再校验「返回值名与参数名冲突」—— ENSURE 表达式里第一个标识符
           常常就是形参（`b != 0 && a / b > 0`），必然误报。
@@ -6907,10 +6884,7 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
     };
 
     /* 函数体 */
-    ls_bit64 ensure_save = g_cur_ensure_ret;
-    g_cur_ensure_ret = ensure_ret_name;
     ls_bit64 body = control_parse_block(p);
-    g_cur_ensure_ret = ensure_save;
     or (body == 0) { return 0; };
     ast_set_child2(p, fid, body);
     return fid;
@@ -6935,10 +6909,13 @@ ls_bit64 func_parse_colon(Parser *p, ls_bit64 ret_type, ls_bit64 name_ptr,
     ast_set_child3(p, fid, ret_type);
     /* ★ 2026-12-04（对齐自举版 2830c4c）：只有**确实声明了 ENSURE**（ensure_expr != 0）
        才置 HAS_ENSURE_RET / child5。否则 `or (1) { return x; }` 里的 x 会被当成
-       隐式返回值变量，抢在形参前面占 vreg（实测：b 被解析成 v2=0，契约恒失败）。 */
-    or (ensure_expr != 0) { ast_set_child4(p, fid, ensure_expr); };
-    or (ensure_expr != 0 && ensure_ret_name != 0) { ast_set_child5(p, fid, ensure_ret_name); };
-    /* ★ 2026-12-04：同 6783 处 —— HAS_ENSURE_RET 隐式返回值变量路径整体废弃。 */
+       隐式返回值变量，抢在形参前面占 vreg（实测：b 被解析成 v2=0，契约恒失败）。
+       ★ 2026-12-05：ENSURE 条件无条件挂 child4（children 不带标签，补空格即可）；
+       child5 连 0 一起显式清空 —— ls_ast_create 的 malloc 不清零，
+       残留垃圾会被「HAS_ENSURE_RET」路径当成返回值名节点读 → IB_ERR_BUILD_IDENT。 */
+    ast_set_child4(p, fid, ensure_expr);
+    ast_set_child5(p, fid, ensure_ret_name);
+    /* ★ 2026-12-05：child5 无条件写（可为 0），避免 malloc 垃圾 id。 */
 
     /* 形参：`标签:(类型*)名字 , ...`（标签可选，(类型) 可选） */
     ls_bit64 go = 1;
@@ -7032,10 +7009,7 @@ ls_bit64 func_parse_colon(Parser *p, ls_bit64 ret_type, ls_bit64 name_ptr,
         ast_set_flags(p, fid, ff2);
         return fid;
     };
-    ls_bit64 esave = g_cur_ensure_ret;
-    g_cur_ensure_ret = ensure_ret_name;
     ls_bit64 cbody = control_parse_block(p);
-    g_cur_ensure_ret = esave;
     or (cbody == 0) { return 0; };
     ast_set_child2(p, fid, cbody);
     return fid;
@@ -7110,6 +7084,8 @@ ls_bit64 func_traversal_reset(){
     };
     return 0;
 }
+
+
 /*
  * 区 11：表达式
  * 边界：表达式优先级链解析、表达式类型推导、表达式 IR 构建、表达式转文本
@@ -7379,6 +7355,20 @@ ls_bit64 expr_build_ident(IrBuilder *ib, ls_bit64 ast_id){
     };
 
     or (!(ib.status && IB_ERR_BUILD_IDENT )){ib.status = ib.status | IB_ERR_BUILD_IDENT;};
+    /* ★ 2026-12-05（对齐 C 版 build_ident 报错）：带上标识符名与位置，
+       否则只看到「IB_ERR_BUILD_IDENT」根本不知道是哪个名字找不到。 */
+    ls_bit64 bn_l = ast_get_name_len(p, ast_id);
+    or (bn_l > 127) { bn_l = 127; };
+    /* ls_emit_print_str 只认静态 C 字符串（连山字面量会在常量段合并），
+       不能用堆缓冲 —— 名字单独另发一行，不带前缀。 */
+    ls_emit_print_str("error: build_ident unknown ident: ");
+    or (bn_l > 0) {
+        ls_mem *bmb_m = ls_alloc(160);
+        ls_bit64 bmb = bmb_m;
+        ls_memcpy(bmb, ast_get_name_ptr(p, ast_id), bn_l);
+        ls_memcpy(bmb + bn_l, "\n", 2);
+        ls_emit_print_str(bmb);
+    };
 
 
     return 0 - 1;
@@ -7429,7 +7419,22 @@ TypeStr *expr_check(Sema *s, Parser *p, ls_bit64 id){
 
         SymTab *tab = s.st;
         ls_bit64 j = symtab_lookup(tab, name_ptr, name_len);
+        /* ★ 2026-12-05：ENSURE 返回值变量在 func_check_body 里登记，
+           但检查顺序是「先查函数体语句、后登记」？不是 —— 登记在 func_check_body
+           最前（symtab_push_scope 之后立刻 insert）。可 main() 这类无参函数的
+           函数体检查走 control_check_block，此前已把 scope 内容拷出来。
+           兜底：查不到时再看一眼当前函数节点的 ENSURE 名，命中就按返回类型给。 */
         or (j >= tab.n_syms) {
+            ls_bit64 curf = s.cur_func;
+            or (curf != 0) {
+                ls_bit64 rn_e = ast_get_child5(p, curf);
+                ls_bit64 ens_e = ast_get_child4(p, curf);
+                or (ens_e != 0 && rn_e != 0 &&
+                    ast_get_name_len(p, rn_e) == name_len &&
+                    util_str_eq(ast_get_name_ptr(p, rn_e), name_len, name_ptr, name_len) == 1) {
+                    return type_from_ast(p, tab, ast_get_child3(p, curf));
+                };
+            };
             // 报错（对齐 C 版 check_ident）
             ls_bit64 line = ast_get_line(p, id);
             ls_bit64 col = ast_get_col(p, id);
@@ -8582,6 +8587,8 @@ ls_bit64 expr_to_str_buf(Parser *p, ls_bit64 ast_id, ls_bit64 sb){
     util_strbuf_append(sb, "<expr>", 6);
     return 0;
 }
+
+
 /*
  * 区 12：运算
  * 边界：运算符名表、常量折叠、运算符 → IR 映射、符号性判定、谓词形态判定
@@ -8940,11 +8947,16 @@ ls_bit64 operator_pred_consts_only(Sema *s, Parser *p, ls_bit64 node){
     or (operator_pred_consts_only(s, p, ast_get_child2(p, node)) == 0) { return 0; };
     return 1;
 }
+
+
+
 /*
  * 区 13：控制流
  * 边界：or 链/loop/if/return/loopStop/orNext 的解析/检查/构建、语句分发、赋值语句、块结构
  * 前缀：control_，跨类：control_assign_*（控制流+赋值）、control_or_chain_*（控制流+or 链）、control_switch_*（控制流+switch 态）
  */
+
+
 
 ls_bit64 control_assign_build(IrBuilder *ib, ls_bit64 ast_id);
 
@@ -9975,7 +9987,22 @@ ls_bit64 control_check_module_bodies(Sema *s, Parser *p, ls_bit64 ast_id){
     loop (; i < n ; ; ;) {
         ls_bit64 d = ast_child(p, ast_id, i);
         ls_bit64 kd = ast_get_kind(p, d);
-        or (kd == AST_FUNC_DECL) { func_check_body(s, p, d); };
+        or (kd == AST_FUNC_DECL) {
+            /* ★ 2026-12-05（ENSURE 返回值变量语义）：有 ENSURE 的函数，编译器在函数
+               作用域最前建好同名返回值变量。C 版（sema.c:2370 is_void）判 void 时
+               用 ret_type->u.type.name，而带 ENSURE 的函数 ret_type 走 AST_TYPE 判定
+               会出现重复「函数可能未返回值」误报 —— 这里用 bit13 标记先放宽，
+               真实返回类型在 check_return 里照旧。 */
+            ls_bit64 ef_b = ast_get_flags(p, d);
+            ls_bit64 ens_b = ast_get_child4(p, d);
+            ls_bit64 rn_b = ast_get_child5(p, d);
+            or (ens_b != 0 && rn_b != 0) {
+                or ((ef_b & AST_FLAG_FUNC_ENSURE_RET_IMPLICIT) == 0) {
+                    ast_set_flags(p, d, ef_b + AST_FLAG_FUNC_ENSURE_RET_IMPLICIT);
+                };
+            };
+            func_check_body(s, p, d);
+        };
         i = i + 1;
     }
     return 0;
@@ -9992,7 +10019,6 @@ ls_bit64 control_check_module_decls(Sema *s, Parser *p, ls_bit64 ast_id);
 // ============================================================
 
 // 名字是否在给定清单里
-ls_bit64 name_in_list(ls_bit64 ptr, ls_bit64 len, ls_bit64 *ptrs, ls_bit64 *lens, ls_bit64 n);
 ls_bit64 name_in_list(ls_bit64 ptr, ls_bit64 len, ls_bit64 *ptrs, ls_bit64 *lens, ls_bit64 n){
     ls_bit64 i = 0;
     loop (; i < n ; ; ;) {
@@ -10225,9 +10251,7 @@ ls_bit64 control_parse_expr_stmt(Parser *p){
 ls_bit64 control_parse_for(Parser *p);
 
  
-ls_bit64 control_parse_for(Parser *p)
-{
-// ===== v2.0 hint msgs（sync_v2_hint_msgs.py）=====
+ls_bit64 control_parse_for(Parser *p){
     // 4 段报错共用的 hint 缓冲（无名语言没有块作用域，声明一次即可）
     ls_bit64 hs_len = 0;
     ls_bit64 hs_p = 0;
@@ -10677,6 +10701,7 @@ ls_bit64 control_switch_str_to_int(ls_bit64 p, ls_bit64 len){
     or (neg == 1) { v = 0 - v; };
     return v;
 }
+
 /*
  * 区 14：契约
  * 边界：契约解析/检查/构建、契约开关、契约谓词、契约扫描、契约 .proof 输出
@@ -11809,6 +11834,8 @@ ls_bit64 contract_var_parse(Parser *p){
     ast_set_flags(p, nid, AST_FLAG_CONTRACT_RUNTIME);
     return nid;
 }
+
+
 /*
  * 区 15：中间表示发射
  * 边界：IrBuilder 生命周期、SoA 扩容、vreg/label 分配、指令发射、IR dump、模块级变量登记
@@ -12784,6 +12811,9 @@ ls_bit64 ir_emit_str(IrBuilder *ib, ls_bit64 fid,
     return idx;
 }
 
+// 前置声明：ir_emit_trunc 里要标 vreg 无符号位，定义在文件更后面
+ls_bit64 ir_vreg_set_unsigned(IrBuilder *ib, ls_bit64 fid, ls_bit64 vreg, ls_bit64 v);
+
 // 发射寄存器移动（照 C 版 ir_emit_mov）
 // TRUNC：按宽度截断/扩展。imm=宽度字节, src2=有符号(1)/零扩展(0)
 ls_bit64 ir_emit_trunc(IrBuilder *ib, ls_bit64 fid, ls_bit64 dst,
@@ -12799,6 +12829,14 @@ ls_bit64 ir_emit_trunc(IrBuilder *ib, ls_bit64 fid, ls_bit64 dst,
     src1_arr[idx] = src1;
     src2_arr[idx] = is_signed;
     imm_arr[idx] = width;
+    /* ★ 2026-12-05（对齐 C 版 codegen_x86_64.c:2860 左右：比较/右移按 vreg 符号性选 setcc）
+       截断/零扩展后目标 vreg 的「值」已是无符号语义（高位清零），
+       必须把 dst 的 vreg 标成无符号，否则后续比较会走 setge（有符号）→ 符号位被当符号。
+       实测踩坑：ENSURE:(r >= 0) 里 r=0-a，r 的 vreg 是 SUB 结果继承形参 a 的无符号位，
+       但 is_signed 扩展后 dst 没标无符号 → `r >= 0` 变成 setge → 恒真 → 契约永不触发。 */
+    or (is_signed == 0) {
+        ir_vreg_set_unsigned(ib, fid, dst, 1);
+    };
     return idx;
 }
 
@@ -14367,11 +14405,16 @@ ls_bit64 err_sema_ensure_cap(Sema *s){
     s.cap_errors = new_cap;
     return 0;
 }
+
+
+
 /*
  * 区 17：主流程
  * 边界：Loader 收集模块、Parser 构造、Sema 构造、编译流程、clang 调用、代码生成、main
  * 前缀：flow_ / loader_ / parser_ / sema_ / codegen_，跨类：无
  */
+
+
 
 ls_bit64 codegen_add_string(Codegen *cg, ls_bit64 val_ptr, ls_bit64 val_len){
     or (cg.n_strings >= cg.cap_strings) {
@@ -17131,12 +17174,10 @@ ls_bit64 pseudo_collect_names(Parser *p, ls_bit64 open_brace_pos, ls_bit64 *out_
 
 // 解析 top1：类型名清单
 // 返回 1 成功 / 0 失败（已设错误）
-ls_bit64 parse_pseudo_top1(Parser *p, ls_bit64 name_tok);
 ls_bit64 parse_pseudo_top1(Parser *p, ls_bit64 name_tok){
     ls_bit64 brace = name_tok + 3;      // name ( ) {
     or (tok_get_kind(p, brace) != TOK_LBRACE) {
-        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
-                  "伪函数 top1 必须有函数体 '{...}'", 51);
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),"伪函数 top1 必须有函数体 '{...}'", 51);
         return 0;
     };
     ls_bit64 *nbuf = p.pseudo_tmp_n;
@@ -17144,16 +17185,12 @@ ls_bit64 parse_pseudo_top1(Parser *p, ls_bit64 name_tok){
     ls_bit64 end = pseudo_collect_names(p, brace, p.decl_type_ptrs, p.decl_type_lens, nbuf);
     p.n_decl_types = nbuf[0];
     or (end >= p.tok_count) {
-        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),
-                  "伪函数 top1 函数体未闭合", 39);
+        err_parser_set(p, tok_get_line(p, name_tok), tok_get_col(p, name_tok),"伪函数 top1 函数体未闭合", 39);
         return 0;
     };
     return 1;
 }
-
-
 // 解析 top2：前置声明清单
-ls_bit64 parse_pseudo_top2(Parser *p, ls_bit64 name_tok);
 ls_bit64 parse_pseudo_top2(Parser *p, ls_bit64 name_tok){
     ls_bit64 brace = name_tok + 3;
     or (tok_get_kind(p, brace) != TOK_LBRACE) {
@@ -17172,10 +17209,7 @@ ls_bit64 parse_pseudo_top2(Parser *p, ls_bit64 name_tok){
     };
     return 1;
 }
-
-
 // 解析 top3：open 函数名清单
-ls_bit64 parse_pseudo_top3(Parser *p, ls_bit64 name_tok);
 ls_bit64 parse_pseudo_top3(Parser *p, ls_bit64 name_tok){
     ls_bit64 brace = name_tok + 3;
     or (tok_get_kind(p, brace) != TOK_LBRACE) {
@@ -17194,10 +17228,7 @@ ls_bit64 parse_pseudo_top3(Parser *p, ls_bit64 name_tok){
     };
     return 1;
 }
-
-
 // 解析 top4：私有函数名清单
-ls_bit64 parse_pseudo_top4(Parser *p, ls_bit64 name_tok);
 ls_bit64 parse_pseudo_top4(Parser *p, ls_bit64 name_tok){
     ls_bit64 brace = name_tok + 3;
     or (tok_get_kind(p, brace) != TOK_LBRACE) {
