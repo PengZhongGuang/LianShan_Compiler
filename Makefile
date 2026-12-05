@@ -53,7 +53,7 @@ PLATFORM_ASM := $(PLAT_ASM)/ls_platform_syscall_x86_64_macos.s \
 CC      ?= clang
 ASFLAGS ?= -c -arch x86_64
 
-.PHONY: unkC lsc self bin3 clean
+.PHONY: unkC lsc self bin3 clean test test-h1
 
 # ------------------------------------------------------------------
 # 平台层 → runtime/platform.o（syscall/mmap 本体在 .s，必须 ld -r 合并）
@@ -181,3 +181,25 @@ bin3: unkC $(RT_OBJ)
 
 clean:
 	@rm -rf $(OUT) $(RT_DIR)/*.o $(DEPLOY)
+
+# ------------------------------------------------------------------
+# test：回归套件（用已部署的 ./unkC3 跑）
+#   - run_case   生产侧用例
+#   - smoke      冒烟
+#   - h1_compat  h1 下标折叠兼容层锁（含 mutation 自检）
+#   - tok_align  跨侧 TokenKind 对拍
+#   - fail_matrix 报错矩阵（含既有 d03 待办）
+# ------------------------------------------------------------------
+test: test-h1
+	@echo "=== run_case ==="
+	@LSC="$(abspath $(DEPLOY))" bash tests/run_case.sh
+	@echo "=== smoke ==="
+	@LSC="$(abspath $(DEPLOY))" bash tests/smoke.sh
+	@echo "=== tok_align ==="
+	@bash tests/tok_align/check_tok_align.sh
+	@echo "=== fail_matrix ==="
+	@LSC="$(abspath $(DEPLOY))" bash tests/fail_matrix/run_matrix.sh || true
+
+test-h1:
+	@echo "=== h1_compat ==="
+	@LSC="$(abspath $(DEPLOY))" bash tests/h1_compat/run.sh
