@@ -176,15 +176,11 @@ bitSort SymbolKind {
 // ============================================================
 // TokenKind（与 C 版 src/lexer/token.h 逐项对齐）
 // ============================================================
-// ⚠️ 技术债：
-//   本 bitSort 的 TOK_AT = 37，
-//   而 C 侧 src/lexer/token.h 的 TOK_AT = 38。
-//   自举侧内部自洽（lex_contract_scan_at_guard 产出 37，control_parse_stmt 匹配 37），
-//   C 侧内部也自洽（lexer 产出 38，parser 匹配 38），
-//   但跨侧比较 token 数值会错位。
-//   将来若做「C 侧 token 与自举侧 token 对拍」或跨侧传递 token 值，
-//   必须先统一枚举值。
-//   当前不影响功能，登记为技术债。
+// ✅ TD-1 已统一（2026-12-05）：生产版枚举已对齐 C 侧/自举解析侧，TOK_AT = 38。
+//   错位根因：C 侧删了 TOK_KW_LS_VOID，slot 7 空出（TOK_KW_VOID=6 占位，slot 7 保留不补位），
+//   TOK_KW_LS_MEM 从 7 → 8，其后整体 +1。本侧保留 ls_void 关键字（slot 6），
+//   slot 7 保留为空位不补位，TOK_KW_LS_MEM=8 起对齐 C 侧，故 TOK_AT=38 / TOK_COLON=37 / TOK_KIND_COUNT=73。
+//   跨侧 token 数值现可直接对拍。
 bitSort TokenKind {
     /* ===== 特殊 ===== */
     TOK_EOF             = 0,    /* EOF */
@@ -197,83 +193,84 @@ bitSort TokenKind {
     TOK_FLOAT_LIT       = 5,    /* FLOAT_LIT：浮点常量 */
 
     /* ===== 关键字 ===== */
-    TOK_KW_LS_VOID      = 6,    /* "ls_void" */
-    TOK_KW_LS_MEM       = 7,    /* "ls_mem" */
-    TOK_KW_STRUCT       = 8,    /* "struct" */
-    TOK_KW_ENUM         = 9,   /* "enum" */
-    TOK_KW_RESERVED     = 10,   /* 保留：原 "static"（已废弃，占位防止数值漂移） */
-    TOK_KW_TYPEDEF      = 11,   /* "typedef" */
-    TOK_KW_CONST        = 12,   /* "const" */
-    TOK_KW_BREAK        = 13,   /* loopStop */
-    TOK_KW_RETURN       = 14,   /* "return" */
-    TOK_KW_SIZEOF       = 15,   /* "sizeof"（保留未实现） */
-    TOK_KW_EXTERN       = 16,   /* "extern" */
-    TOK_KW_INLINE       = 17,   /* "inline"（保留未实现） */
-    TOK_KW_IF           = 18,   /* "if" */
-    TOK_KW_ELSE         = 19,   /* "else" */
-    TOK_KW_FOR          = 20,   /* loop */
-    TOK_KW_OR           = 21,   /* "or" */
-    TOK_KW_OR_NEXT      = 22,   /* "orNext"（原 stop_or，无名语言侧改名） */
-    TOK_KW_MODULE       = 23,   /* "module" */
-    TOK_KW_IMPORT       = 24,   /* "import" */
-    TOK_KW_OPEN         = 25,   /* "open" */
+    TOK_KW_LS_VOID      = 6,    /* "ls_void"（生产版保留；C 侧此位为 TOK_KW_VOID） */
+    /* 7 空出：对齐 C 侧（C 删 ls_void 后 slot 7 保留、不补位，TOK_KW_LS_MEM 从 7→8） */
+    TOK_KW_LS_MEM       = 8,    /* "ls_mem" */
+    TOK_KW_STRUCT       = 9,    /* "struct" */
+    TOK_KW_ENUM         = 10,   /* "enum" */
+    TOK_KW_RESERVED     = 11,   /* 保留：原 "static"（已废弃，占位防止数值漂移） */
+    TOK_KW_TYPEDEF      = 12,   /* "typedef" */
+    TOK_KW_CONST        = 13,   /* "const" */
+    TOK_KW_BREAK        = 14,   /* loopStop */
+    TOK_KW_RETURN       = 15,   /* "return" */
+    TOK_KW_SIZEOF       = 16,   /* "sizeof"（保留未实现） */
+    TOK_KW_EXTERN       = 17,   /* "extern" */
+    TOK_KW_INLINE       = 18,   /* "inline"（保留未实现） */
+    TOK_KW_IF           = 19,   /* "if" */
+    TOK_KW_ELSE         = 20,   /* "else" */
+    TOK_KW_FOR          = 21,   /* loop */
+    TOK_KW_OR           = 22,   /* "or" */
+    TOK_KW_OR_NEXT      = 23,   /* "orNext"（原 stop_or，无名语言侧改名） */
+    TOK_KW_MODULE       = 24,   /* "module" */
+    TOK_KW_IMPORT       = 25,   /* "import" */
+    TOK_KW_OPEN         = 26,   /* "open" */
 
     /* ===== 分隔符 ===== */
-    TOK_LPAREN          = 26,   /* "(" */
-    TOK_RPAREN          = 27,   /* ")" */
-    TOK_LBRACE          = 28,   /* "{" */
-    TOK_RBRACE          = 29,   /* "}" */
-    TOK_LBRACKET        = 30,   /* "[" */
-    TOK_RBRACKET        = 31,   /* "]" */
-    TOK_SEMI            = 32,   /* ";" */
-    TOK_COMMA           = 33,   /* "," */
-    TOK_DOT             = 34,   /* "." */
-    TOK_ARROW           = 35,   /* "->" */
-    TOK_COLON           = 36,   /* ":" */
-    TOK_AT              = 37,   /* "@" */
+    TOK_LPAREN          = 27,   /* "(" */
+    TOK_RPAREN          = 28,   /* ")" */
+    TOK_LBRACE          = 29,   /* "{" */
+    TOK_RBRACE          = 30,   /* "}" */
+    TOK_LBRACKET        = 31,   /* "[" */
+    TOK_RBRACKET        = 32,   /* "]" */
+    TOK_SEMI            = 33,   /* ";" */
+    TOK_COMMA           = 34,   /* "," */
+    TOK_DOT             = 35,   /* "." */
+    TOK_ARROW           = 36,   /* "->" */
+    TOK_COLON           = 37,   /* ":" */
+    TOK_AT              = 38,   /* "@" */
 
     /* ===== 运算符 ===== */
-    TOK_PLUS            = 38,   /* "+" */
-    TOK_MINUS           = 39,   /* "-" */
-    TOK_STAR            = 40,   /* "*" */
-    TOK_SLASH           = 41,   /* "/" */
-    TOK_PERCENT         = 42,   /* "%" */
-    TOK_ASSIGN          = 43,   /* "=" */
-    TOK_EQ              = 44,   /* "==" */
-    TOK_NE              = 45,   /* "!=" */
-    TOK_LT              = 46,   /* "<" */
-    TOK_GT              = 47,   /* ">" */
-    TOK_LE              = 48,   /* "<=" */
-    TOK_GE              = 49,   /* ">=" */
-    TOK_AMP             = 50,   /* "&" */
-    TOK_PIPE            = 51,   /* "|" */
-    TOK_CARET           = 52,   /* "^" */
-    TOK_TILDE           = 53,   /* "~" */
-    TOK_SHL             = 54,   /* "<<" */
-    TOK_SHR             = 55,   /* ">>" */
-    TOK_AND             = 56,   /* "&&" */
-    TOK_OR              = 57,   /* "||" */
-    TOK_NOT             = 58,   /* "!" */
-    TOK_QUESTION        = 59,   /* "?" */
+    TOK_PLUS            = 39,   /* "+" */
+    TOK_MINUS           = 40,   /* "-" */
+    TOK_STAR            = 41,   /* "*" */
+    TOK_SLASH           = 42,   /* "/" */
+    TOK_PERCENT         = 43,   /* "%" */
+    TOK_ASSIGN          = 44,   /* "=" */
+    TOK_EQ              = 45,   /* "==" */
+    TOK_NE              = 46,   /* "!=" */
+    TOK_LT              = 47,   /* "<" */
+    TOK_GT              = 48,   /* ">" */
+    TOK_LE              = 49,   /* "<=" */
+    TOK_GE              = 50,   /* ">=" */
+    TOK_AMP             = 51,   /* "&" */
+    TOK_PIPE            = 52,   /* "|" */
+    TOK_CARET           = 53,   /* "^" */
+    TOK_TILDE           = 54,   /* "~" */
+    TOK_SHL             = 55,   /* "<<" */
+    TOK_SHR             = 56,   /* ">>" */
+    TOK_AND             = 57,   /* "&&" */
+    TOK_OR              = 58,   /* "||" */
+    TOK_NOT             = 59,   /* "!" */
+    TOK_QUESTION        = 60,   /* "?" */
 
     /* ===== 复合赋值 ===== */
-    TOK_PLUS_ASSIGN     = 60,   /* "+=" */
-    TOK_MINUS_ASSIGN    = 61,   /* "-=" */
-    TOK_STAR_ASSIGN     = 62,   /* "*=" */
-    TOK_SLASH_ASSIGN    = 63,   /* "/=" */
-    TOK_PERCENT_ASSIGN  = 64,   /* "%=" */
+    TOK_PLUS_ASSIGN     = 61,   /* "+=" */
+    TOK_MINUS_ASSIGN    = 62,   /* "-=" */
+    TOK_STAR_ASSIGN     = 63,   /* "*=" */
+    TOK_SLASH_ASSIGN    = 64,   /* "/=" */
+    TOK_PERCENT_ASSIGN  = 65,   /* "%=" */
 
-    TOK_AMP_ASSIGN      = 65,   /* "&=" */
-    TOK_PIPE_ASSIGN     = 66,   /* "|=" */
-    TOK_CARET_ASSIGN    = 67,   /* "^=" */
-    TOK_SHL_ASSIGN      = 68,   /* "<<=" */
-    TOK_SHR_ASSIGN      = 69,   /* ">>=" */
+    TOK_AMP_ASSIGN      = 66,   /* "&=" */
+    TOK_PIPE_ASSIGN     = 67,   /* "|=" */
+    TOK_CARET_ASSIGN    = 68,   /* "^=" */
+    TOK_SHL_ASSIGN      = 69,   /* "<<=" */
+    TOK_SHR_ASSIGN      = 70,   /* ">>=" */
 
     /* ===== 契约关键字 v2===== */
-    TOK_KW_REQUIRE      = 70,   /* "REQUIRE"：传参契约前缀 */
-    TOK_KW_ENSURE       = 71,   /* "ENSURE"：返回契约前缀 */
+    TOK_KW_REQUIRE      = 71,   /* "REQUIRE"：传参契约前缀 */
+    TOK_KW_ENSURE       = 72,   /* "ENSURE"：返回契约前缀 */
 
-    TOK_KIND_COUNT      = 72    /* 哨兵：TokenKind 总数 */
+    TOK_KIND_COUNT      = 73    /* 哨兵：TokenKind 总数 */
 }
 
 // ============================================================
@@ -1606,7 +1603,7 @@ ls_bit64 tok_get_kind(Parser *p, ls_bit64 i){
     // 自举坑：h1 的数组下标代码生成有缺陷（i 被折叠成 0），
     // 所以不能写 p.tok_kind[i] / *tk[]=... 形式。
     // 统一走 tok_load_at 的指针算术实现。
-    ls_bit64 v = @(v < 72)(tok_load_at(p.tok_kind, i));
+    ls_bit64 v = @(v < 73)(tok_load_at(p.tok_kind, i));
     return v;
 }
 ls_bit64 tok_get_line(Parser *p, ls_bit64 i){
