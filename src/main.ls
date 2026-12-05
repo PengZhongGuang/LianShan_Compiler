@@ -12,13 +12,14 @@ module main_ls;
 // - 用 0 - 1 当哨兵 → ls_bit64 无符号，`x < 0` 恒假，
 //   expr_build 的数百条错误返回路径全部静默失效
 //
-// 现方案：全 1 位模式当哨兵，判断一律 `x == BUILD_ERR`。
+// 现方案：全 1 位模式当哨兵，判断一律 `x == IR_SLOT_NONE`。
 // 合法值域（vreg 0..1023 / 各种索引）远小于它，不会撞车。
 //
-// ⚠️ 协议功能落地后，错误返回改走协议报错。
-// 再删除本常量定义。
+// ★ 2026-12-05 改名 BUILD_ERR → IR_SLOT_NONE：
+//   本常量只用于 IR 指令编码的操作数槽位（dst/src1/src2 数组填它表示"该槽位空"），
+//   与「函数返回错误码」无关（那是 return 0-1 的事）。原名 BUILD_ERR 有误导性，故更名。
 // ============================================================
-const ls_bit64 BUILD_ERR = 0xFFFFFFFFFFFFFFFF;
+const ls_bit64 IR_SLOT_NONE = 0xFFFFFFFFFFFFFFFF;
 
 
 bitSort IbStatus {
@@ -3881,10 +3882,6 @@ ls_bit64 var_insert8(IrBuilder *ib, ls_bit64 name_ptr, ls_bit64 name_len,
 
 // 查局部变量（从内层到外层），返回 vreg；未找到返回 -1
 ls_bit64 var_lookup(IrBuilder *ib, ls_bit64 name_ptr, ls_bit64 name_len){
-    /* ★ 2026-12-04 修 BUG：原实现把 ls_bit64 start/end/j 声明在 loop 循环体内，
-       连山规定循环体内不能声明变量 —— 实测这些值不会被重新求值（参数 b 一直查不到，
-       返回 -1 → ENSURE 条件里的 b 落到全局 GLOBAL 读出 v2=0 → 契约恒失败）。
-       变量全部提到函数开头。 */
     ls_bit64 *lss[] = ib.scope_var_start;
     ls_bit64 *lvnl[] = ib.var_name_len;
     ls_bit64 *lvnp[] = ib.var_name_ptr;
@@ -11880,7 +11877,7 @@ ls_bit64 ir_dump_inst(IrBuilder *ib, ls_bit64 inst_idx){
     // 早期 src1/src2 用 -1 当「无」的哨兵，但 ls_bit64 无符号，`src1 < 0`
     // 恒假 → IR_MOV 永远走「有 src1」分支，imm 整段被跳过，表现为
     // 「所有整数字面量编译成 0」。
-    // 现方案：哨兵 = BUILD_ERR（0xFFFFFFFFFFFFFFFF），判断 = `== BUILD_ERR`。
+    // 现方案：哨兵 = IR_SLOT_NONE（0xFFFFFFFFFFFFFFFF），判断 = `== IR_SLOT_NONE`。
     // ⚠️ imm 不是哨兵字段（0 是合法立即数），判「有无操作数」只看 src1/src2。
     ls_bit64 src1 = src1_arr[inst_idx];
     ls_bit64 src2 = src2_arr[inst_idx];
@@ -11916,13 +11913,13 @@ ls_bit64 ir_dump_inst(IrBuilder *ib, ls_bit64 inst_idx){
     }
 
     or (op == 1) {    // MOV
-        or (src1 != BUILD_ERR) {
+        or (src1 != IR_SLOT_NONE) {
             ls_emit_print_str("v");
             ir_dump_int(dst);
             ls_emit_print_str(" = v");
             ir_dump_int(src1);
         };
-        or (src1 == BUILD_ERR) {
+        or (src1 == IR_SLOT_NONE) {
             ls_emit_print_str("v");
             ir_dump_int(dst);
             ls_emit_print_str(" = ");
@@ -11950,13 +11947,13 @@ ls_bit64 ir_dump_inst(IrBuilder *ib, ls_bit64 inst_idx){
     or (op == 5) {    // ADD
         ls_emit_print_str("v");
         ir_dump_int(dst);
-        or (src2 != BUILD_ERR) {
+        or (src2 != IR_SLOT_NONE) {
             ls_emit_print_str(" = v");
             ir_dump_int(src1);
             ls_emit_print_str(", v");
             ir_dump_int(src2);
         };
-        or (src2 == BUILD_ERR) {
+        or (src2 == IR_SLOT_NONE) {
             ls_emit_print_str(" = v");
             ir_dump_int(src1);
             ls_emit_print_str(" + ");
@@ -12003,13 +12000,13 @@ ls_bit64 ir_dump_inst(IrBuilder *ib, ls_bit64 inst_idx){
     }
     // ===== 浮点（C 版走 default，补）=====
     or (op == 11) {   // MOV_F
-        or (src1 != BUILD_ERR) {
+        or (src1 != IR_SLOT_NONE) {
             ls_emit_print_str("v");
             ir_dump_int(dst);
             ls_emit_print_str(" = v");
             ir_dump_int(src1);
         };
-        or (src1 == BUILD_ERR) {
+        or (src1 == IR_SLOT_NONE) {
             ls_emit_print_str("v");
             ir_dump_int(dst);
             ls_emit_print_str(" = ");
@@ -12228,7 +12225,7 @@ ls_bit64 ir_dump_inst(IrBuilder *ib, ls_bit64 inst_idx){
         ir_dump_int(src1);
     }
     or (op == 40) {   // CALL
-        or (dst != BUILD_ERR) {
+        or (dst != IR_SLOT_NONE) {
             ls_emit_print_str("v");
             ir_dump_int(dst);
             ls_emit_print_str(" = call ");
@@ -12239,7 +12236,7 @@ ls_bit64 ir_dump_inst(IrBuilder *ib, ls_bit64 inst_idx){
                 ls_emit_print_str("?");
             };
         };
-        or (dst == BUILD_ERR) {
+        or (dst == IR_SLOT_NONE) {
             ls_emit_print_str("call ");
             or (lbl_ptr != 0) {
                 ls_print_str(lbl_ptr, lbl_len);
@@ -12250,11 +12247,11 @@ ls_bit64 ir_dump_inst(IrBuilder *ib, ls_bit64 inst_idx){
         };
     }
     or (op == 41) {   // RET
-        or (src1 != BUILD_ERR) {
+        or (src1 != IR_SLOT_NONE) {
             ls_emit_print_str("v");
             ir_dump_int(src1);
         };
-        or (src1 == BUILD_ERR) {
+        or (src1 == IR_SLOT_NONE) {
             ls_emit_print_str("void");
         };
     }
@@ -12349,7 +12346,7 @@ ls_bit64 ir_emit_add_imm(IrBuilder *ib, ls_bit64 fid,
     ls_bit64 *imm_arr[] = is.imm;
     dst_arr[idx] = dst;
     src1_arr[idx] = src1;
-    src2_arr[idx] = BUILD_ERR;
+    src2_arr[idx] = IR_SLOT_NONE;
     imm_arr[idx] = imm_val;
     return idx;
 }
@@ -12435,7 +12432,7 @@ ls_bit64 ir_emit_float_const(IrBuilder *ib, ls_bit64 fid,
     ls_bit64 *label_ptr_arr[] = is.label_ptr;
     ls_bit64 *label_len_arr[] = is.label_len;
     dst_arr[idx]       = dst;
-    src1_arr[idx]      = BUILD_ERR;
+    src1_arr[idx]      = IR_SLOT_NONE;
     label_ptr_arr[idx] = text_ptr;
     label_len_arr[idx] = text_len;
     return idx;
@@ -12573,7 +12570,7 @@ ls_bit64 ir_emit_mov_imm(IrBuilder *ib, ls_bit64 fid,
     ls_bit64 *src1_arr[] = is.src1;
     ls_bit64 *imm_arr[] = is.imm;
     dst_arr[idx] = dst;
-    src1_arr[idx] = BUILD_ERR;
+    src1_arr[idx] = IR_SLOT_NONE;
     imm_arr[idx] = imm_val;
     return idx;
 }
@@ -12882,9 +12879,9 @@ ls_bit64 ir_inst_new(IrBuilder *ib){
 
     // 默认值（照 C 版 ir_emit 的 calloc 语义）
     op[idx]        = 0;       // IR_NOP
-    dst[idx]       = BUILD_ERR;   // 无 dst（哨兵，非 -1）
-    src1[idx]      = BUILD_ERR;
-    src2[idx]      = BUILD_ERR;
+    dst[idx]       = IR_SLOT_NONE;   // 无 dst（哨兵，非 -1）
+    src1[idx]      = IR_SLOT_NONE;
+    src2[idx]      = IR_SLOT_NONE;
     imm[idx]       = 0;
     label_ptr[idx] = 0;
     label_len[idx] = 0;
@@ -12914,7 +12911,10 @@ ls_bit64 ir_module_add_global(IrBuilder *ib, ls_bit64 mid,
                                  ls_bit64 size, ls_bit64 is_open){
     IrModuleSoA *ms = ib.modules;
     ls_bit64 *gcnt[] = ms.g_counts;
-    or (gcnt[mid] >= 128) { return 0 - 1; };
+    or (gcnt[mid] >= 128) {
+        or (!(ib.status && IB_ERR_BUILD_MODULE)){ib.status = ib.status | IB_ERR_BUILD_MODULE;};
+        return 0 - 1;
+    };
     ls_bit64 k = gcnt[mid];
 
     ls_bit64 *gnp[] = ms.g_names_ptr;
@@ -13092,9 +13092,13 @@ ls_bit64 ir_module_collect_type_decls(IrBuilder *ib, ls_bit64 mid, ls_bit64 ast_
                 };
                 or (ndn > 8) { ndn = 8; };
                 symtab_set_dims_n(st_local__7, si__7, ndn);
-                ir_module_add_global(ib, mid, dn_ptr__5, dn_len__5, tsize, 0);
+                or (ir_module_add_global(ib, mid, dn_ptr__5, dn_len__5, tsize, 0) < 0) {
+                    return 0 - 1;
+                };
                 or (tsize == 8 && init_id != 0 && ast_get_kind(p, init_id) == AST_INT_LIT) {
-                    ir_module_set_global_init(ib, mid, ast_get_int(p, init_id));
+                    or (ir_module_set_global_init(ib, mid, ast_get_int(p, init_id)) < 0) {
+                        return 0 - 1;
+                    };
                 };
             };
         };
@@ -13182,7 +13186,10 @@ ls_bit64 ir_module_set_global_init(IrBuilder *ib, ls_bit64 mid, ls_bit64 val){
     ls_bit64 *gcnt[] = ms.g_counts;
     ls_bit64 *ghi[] = ms.g_has_init;
     ls_bit64 *giv[] = ms.g_init_vals;
-    or (gcnt[mid] <= 0) { return 0 - 1; };
+    or (gcnt[mid] <= 0) {
+        or (!(ib.status && IB_ERR_BUILD_MODULE)){ib.status = ib.status | IB_ERR_BUILD_MODULE;};
+        return 0 - 1;
+    };
     ls_bit64 k = gcnt[mid] - 1;
     ghi[mid * 128 + k] = 1;
     giv[mid * 128 + k] = val;
@@ -14606,7 +14613,7 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
     // 早期 src1/src2 用 -1 当「无」的哨兵，但 ls_bit64 无符号，`src1 < 0`
     // 恒假 → IR_MOV 永远走「有 src1」分支，imm 整段被跳过，表现为
     // 「所有整数字面量编译成 0」。
-    // 现方案：哨兵 = BUILD_ERR（0xFFFFFFFFFFFFFFFF），判断 = `== BUILD_ERR`。
+    // 现方案：哨兵 = IR_SLOT_NONE（0xFFFFFFFFFFFFFFFF），判断 = `== IR_SLOT_NONE`。
     // ⚠️ imm 不是哨兵字段（0 是合法立即数），判「有无操作数」只看 src1/src2。
     ls_bit64 src1 = src1_arr[inst_idx];
     ls_bit64 src2 = src2_arr[inst_idx];
@@ -14652,11 +14659,11 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
         return 0;
     };
     or (op == IR_MOV) {
-        or (src1 != BUILD_ERR) {
+        or (src1 != IR_SLOT_NONE) {
             codegen_load_vreg(cg, 0, src1);   // RAX
             codegen_store_vreg(cg, dst, 0);
         };
-        or (src1 == BUILD_ERR) {
+        or (src1 == IR_SLOT_NONE) {
             codegen_emit_str(cg, "    movq $");
             ls_print_int_fd(cg.out_fd, imm);
             codegen_emit_str(cg, ", %rax\n");
@@ -14789,11 +14796,11 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
     };
     or (op == IR_ADD) {
         codegen_load_vreg(cg, 0, src1);   // RAX
-        or (src2 != BUILD_ERR) {
+        or (src2 != IR_SLOT_NONE) {
             codegen_load_vreg(cg, 1, src2);   // RCX
             codegen_emit_str(cg, "    add %rcx, %rax\n");
         };
-        or (src2 == BUILD_ERR) {
+        or (src2 == IR_SLOT_NONE) {
             codegen_emit_str(cg, "    add $");
             ls_print_int_fd(cg.out_fd, imm);
             codegen_emit_str(cg, ", %rax\n");
@@ -14830,7 +14837,7 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
         return 0;
     };
     or (op == IR_RET) {
-        or (src1 != BUILD_ERR) {
+        or (src1 != IR_SLOT_NONE) {
             codegen_load_vreg(cg, 0, src1);   // RAX
             // 浮点返回值：rax → xmm0
             ls_bit64 is_f = ir_vreg_get_float(ib, cg.current_fn_idx, src1);
@@ -15038,7 +15045,7 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
             ls_print_str_fd(cg.out_fd, lbl_ptr, lbl_len);
         };
         codegen_emit_str(cg, "\n");
-        or (dst != BUILD_ERR) {
+        or (dst != IR_SLOT_NONE) {
             // 浮点返回值：xmm0 → rax
             ls_bit64 is_f__3 = ir_vreg_get_float(ib, cg.current_fn_idx, dst);
             or (is_f__3 == 1) {
@@ -15058,7 +15065,7 @@ ls_bit64 codegen_emit_inst(Codegen *cg, IrBuilder *ib, ls_bit64 inst_idx){
             codegen_emit_str(cg, ", %rax\n");
             codegen_store_vreg(cg, dst, 0);
         };
-        or (lbl_ptr == 0 && src1 != BUILD_ERR) {
+        or (lbl_ptr == 0 && src1 != IR_SLOT_NONE) {
             codegen_load_vreg(cg, 0, src1);
             codegen_store_vreg(cg, dst, 0);
         };
@@ -16036,6 +16043,9 @@ ls_bit64 flow_compile(ls_bit64 input, ls_bit64 input_len,
         };
         or ((ib.status & IB_ERR_BUILD_ASSIGN) != 0) {
             ls_emit_print_str("  - IB_ERR_BUILD_ASSIGN\n");
+        };
+        or ((ib.status & IB_ERR_BUILD_MODULE) != 0) {
+            ls_emit_print_str("  - IB_ERR_BUILD_MODULE\n");
         };
         or ((ib.status & IB_ERR_BUILD_ADDR) != 0) {
             ls_emit_print_str("  - IB_ERR_BUILD_ADDR\n");
