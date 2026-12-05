@@ -1016,8 +1016,6 @@ ls_bit64 util_hash_fnv1a_64(ls_bit64 s_ptr, ls_bit64 s_len){
     }
     return h;
 }
-ls_bit64 util_int_to_dec_digits(ls_bit64 dst, ls_bit64 v);
-
 
 // 把十进制数写进缓冲（返回字节数），用于编译期生成静态文本
 ls_bit64 util_int_to_dec_digits(ls_bit64 dst, ls_bit64 v){
@@ -1320,7 +1318,6 @@ ls_bit64 ast_add_child(Parser *p, ls_bit64 id, ls_bit64 child){
     acc[id] = acc[id] + 1;
     return 0;
 }
-ls_bit64 ast_child(Parser *p, ls_bit64 id, ls_bit64 i);
 ls_bit64 ast_child(Parser *p, ls_bit64 id, ls_bit64 i){
     ls_bit64 *acs[] = p.ast_children_start;
     ls_bit64 *acc[] = p.ast_children_count;
@@ -1328,7 +1325,6 @@ ls_bit64 ast_child(Parser *p, ls_bit64 id, ls_bit64 i){
     ls_bit64 *ptr[] = acs[id];
     return ptr[i];
 }
-ls_bit64 ast_child_count(Parser *p, ls_bit64 id);
 ls_bit64 ast_child_count(Parser *p, ls_bit64 id){
     ls_bit64 *acc[] = p.ast_children_count;
     return acc[id];
@@ -1368,17 +1364,14 @@ ls_bit64 ast_ensure_cap(Parser *p){
     p.ast_cap = ncap;
     return 0;
 }
-ls_bit64 ast_get_child1(Parser *p, ls_bit64 id);
 ls_bit64 ast_get_child1(Parser *p, ls_bit64 id){
     ls_bit64 *a[] = p.ast_child1;
     return a[id];
 }
-ls_bit64 ast_get_child2(Parser *p, ls_bit64 id);
 ls_bit64 ast_get_child2(Parser *p, ls_bit64 id){
     ls_bit64 *a[] = p.ast_child2;
     return a[id];
 }
-ls_bit64 ast_get_child3(Parser *p, ls_bit64 id);
 ls_bit64 ast_get_child3(Parser *p, ls_bit64 id){
     ls_bit64 *a[] = p.ast_child3;
     return a[id];
@@ -1395,7 +1388,6 @@ ls_bit64 ast_get_col(Parser *p, ls_bit64 id){
     ls_bit64 a[] = p.ast_col;
     return a[id];
 }
-ls_bit64 ast_get_flags(Parser *p, ls_bit64 id);
 ls_bit64 ast_get_flags(Parser *p, ls_bit64 id){
     ls_bit64 *a[] = p.ast_flags;
     return a[id];
@@ -1739,8 +1731,6 @@ ls_bit64 lex_classify_word(ls_bit64 src, ls_bit64 s, ls_bit64 n){
     };
     return TOK_IDENT;
 }
-ls_bit64 lex_contract_scan_at_guard(Parser *p, ls_bit64 start, ls_bit64 sline, ls_bit64 scol);
-
 
 // ============================================================
 // 契约守门员：只放行三种契约写法，其余一律报错
@@ -2870,8 +2860,6 @@ ls_bit64 type_name_width(ls_bit64 tp, ls_bit64 tl){
     or (util_str_eq(tp, tl, "ls_uint64", 9) == 1)        { return 8; };
     return 0;
 }
-ls_bit64 type_parse_decl(Parser *p);
-
 
 // ============================================================
 // 类型解析
@@ -3026,8 +3014,6 @@ ls_bit64 type_parse_decl(Parser *p){
  * 前缀：var_，跨类：var_array_struct_*（变量+数组+结构体）
  */
 
-ls_bit64 var_array_struct_build_decl(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 变量声明：顶层分发（分类 → 分流到 5 个分支实现）
 ls_bit64 var_array_struct_build_decl(IrBuilder *ib, ls_bit64 ast_id){
@@ -3067,8 +3053,6 @@ ls_bit64 var_array_struct_build_decl(IrBuilder *ib, ls_bit64 ast_id){
     or (vkind == VAR_KIND_STRUCT_VAL)    { return struct_build_var_entity(ib, ast_id); };
     return var_build_scalar(ib, ast_id);
 }
-ls_bit64 var_classify_decl_kind(IrBuilder *ib, ls_bit64 ast_id);
-
 // 变量声明分类：返回 VAR_KIND_*（-1 表示非类型声明）
 ls_bit64 var_classify_decl_kind(IrBuilder *ib, ls_bit64 ast_id){
     Parser *p = ib.p;
@@ -3111,8 +3095,6 @@ ls_bit64 var_classify_decl_kind(IrBuilder *ib, ls_bit64 ast_id){
     or (is_struct == 1) { return VAR_KIND_STRUCT_VAL; };
     return VAR_KIND_SCALAR;
 }
-ls_bit64 var_lookup_struct_sym(IrBuilder *ib, ls_bit64 vtype);
-
 
 // 查 vtype 指向的结构体符号索引（1-based；0 = 非结构体）
 ls_bit64 var_lookup_struct_sym(IrBuilder *ib, ls_bit64 vtype){
@@ -3135,8 +3117,6 @@ ls_bit64 var_lookup_struct_sym(IrBuilder *ib, ls_bit64 vtype){
     or (snode == 0 || ast_get_kind(sp4, snode) != AST_STRUCT_DECL) { return 0; };
     return sj;
 }
-ls_bit64 array_build_dynamic(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 变量声明：动态数组 T x[]（array_size == -1）
 ls_bit64 array_build_dynamic(IrBuilder *ib, ls_bit64 ast_id){
@@ -3157,8 +3137,6 @@ ls_bit64 array_build_dynamic(IrBuilder *ib, ls_bit64 ast_id){
     var_insert(ib, name_ptr, name_len, dvreg, 1, 8, 0, 0);
     return 0;
 }
-ls_bit64 array_build_static(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 变量声明：静态数组 T x[N] / T x[N][M]
 ls_bit64 array_build_static(IrBuilder *ib, ls_bit64 ast_id){
@@ -3208,8 +3186,6 @@ ls_bit64 array_build_static(IrBuilder *ib, ls_bit64 ast_id){
 
     return 0;
 }
-ls_bit64 struct_build_var_pointer(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 变量声明：结构体指针 T *p
 ls_bit64 struct_build_var_pointer(IrBuilder *ib, ls_bit64 ast_id){
@@ -3238,8 +3214,6 @@ ls_bit64 struct_build_var_pointer(IrBuilder *ib, ls_bit64 ast_id){
     var_set_struct(ib, vidx2, struct_sym);
     return 0;
 }
-ls_bit64 struct_build_var_entity(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 变量声明：结构体实体 T p
 ls_bit64 struct_build_var_entity(IrBuilder *ib, ls_bit64 ast_id){
@@ -3288,8 +3262,6 @@ ls_bit64 struct_build_var_entity(IrBuilder *ib, ls_bit64 ast_id){
     return 0;
 
 }
-ls_bit64 var_build_scalar(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 变量声明：标量（含指针标量 / 浮点 / 无符号 / 窄类型 / 变量契约）
 ls_bit64 var_build_scalar(IrBuilder *ib, ls_bit64 ast_id){
@@ -3627,8 +3599,6 @@ ls_bit64 var_array_struct_check_decl_s1(Parser *p, SymTab *st, ls_bit64 d){
     symtab_insert(st, kind, name_ptr, name_len, d, vtype, const_val, has_const);
     return 0;
 }
-ls_bit64 var_array_struct_parse_decl_c_style(Parser *p ,ls_bit64 is_const);
-
 
 /* C 风格变量声明：type name [= init]; */
 ls_bit64 var_array_struct_parse_decl_c_style(Parser *p ,ls_bit64 is_const){
@@ -3728,8 +3698,6 @@ ls_bit64 var_array_struct_parse_decl_c_style(Parser *p ,ls_bit64 is_const){
     };
     return vid;
 }
-ls_bit64 var_array_struct_parse_decl_c_style_no_semi(Parser *p,ls_bit64 is_const);
-
 
 /* C 风格变量声明（不消费 ;）—— for init 用 */
 ls_bit64 var_array_struct_parse_decl_c_style_no_semi(Parser *p,ls_bit64 is_const){
@@ -4115,8 +4083,6 @@ ls_bit64 array_assign_is_general(IrBuilder *ib, ls_bit64 arr_id){
     or (k == AST_ARRAY_SUBSCRIPT) { return 1; };
     return 0;
 }
-ls_bit64 array_expr_build_elem_addr(IrBuilder *ib, ls_bit64 sub_id);
-
 
 // 计算「数组元素地址」：处理任意层数的 [i][j]...
 // 支持基址：AST_IDENT（数组变量）、AST_MEMBER_ACCESS（p.field）
@@ -4283,7 +4249,6 @@ ls_bit64 array_expr_build_elem_addr(IrBuilder *ib, ls_bit64 sub_id){
     ir_emit_binary(ib, ib.current_func, IR_ADD, addr_v, base_vreg, total);
     return addr_v;
 }
-ls_bit64 array_expr_build_subscript(IrBuilder *ib, ls_bit64 ast_id);
 
 
 
@@ -4536,7 +4501,6 @@ ls_bit64 enum_check_decl(Parser *p, SymTab *st, ls_bit64 d){
     }
     return 0;
 }
-ls_bit64 enum_parse_decl(Parser *p);
 
 
 ls_bit64 enum_parse_decl(Parser *p){
@@ -4606,7 +4570,6 @@ ls_bit64 struct_check_decl(Parser *p, SymTab *st, ls_bit64 d){
     symtab_insert(st, SYM_TYPE, name_ptr, name_len, d, 0, 0, 0);
     return 0;
 }
-ls_bit64 struct_expr_build_member(IrBuilder *ib, ls_bit64 ast_id);
 
 
 
@@ -4620,7 +4583,6 @@ ls_bit64 struct_expr_build_member(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_load(ib, ib.current_func, dst, addr_v);
     return dst;
 }
-ls_bit64 struct_expr_build_member_addr(IrBuilder *ib, ls_bit64 ast_id);
 
 
 // 计算结构体字段的地址（不 LOAD）：p.field → addr
@@ -4800,7 +4762,6 @@ TypeStr *struct_expr_check_member_fields(Sema *s, Parser *p, ls_bit64 id, SymTab
                    "no such field in struct", 23);
     return type_make("ls_bit64", 8, 0, 0, 0);
 }
-ls_bit64 struct_member_field_decl(IrBuilder *ib, ls_bit64 member_id);
 
 
 // 取成员字段的数组维度列表，返回维度个数
@@ -4838,7 +4799,6 @@ ls_bit64 struct_member_field_decl(IrBuilder *ib, ls_bit64 member_id){
     }
     return 0;
 }
-ls_bit64 struct_member_field_dim_k(IrBuilder *ib, ls_bit64 member_id, ls_bit64 k);
 
 
 // 结构体字段数组第 k 维大小
@@ -4849,8 +4809,6 @@ ls_bit64 struct_member_field_dim_k(IrBuilder *ib, ls_bit64 member_id, ls_bit64 k
     or (ft == 0) { return 0; };
     return array_get_dim(ib.p, ft, k);
 }
-ls_bit64 struct_member_field_dims(IrBuilder *ib, ls_bit64 member_id, ls_bit64 *dims);
-
 
 ls_bit64 struct_member_field_dims(IrBuilder *ib, ls_bit64 member_id, ls_bit64 *dims){
     ls_bit64 nd = struct_member_field_n_dims(ib, member_id);
@@ -4879,8 +4837,6 @@ ls_bit64 struct_member_field_dims(IrBuilder *ib, ls_bit64 member_id, ls_bit64 *d
     dd[4] = d4; dd[5] = d5; dd[6] = d6; dd[7] = d7;
     return nd;
 }
-ls_bit64 struct_member_field_n_dims(IrBuilder *ib, ls_bit64 member_id);
-
 
 // 结构体字段数组的维度数
 ls_bit64 struct_member_field_n_dims(IrBuilder *ib, ls_bit64 member_id){
@@ -4890,8 +4846,6 @@ ls_bit64 struct_member_field_n_dims(IrBuilder *ib, ls_bit64 member_id){
     or (ft == 0) { return 0; };
     return array_get_n_dims(ib.p, ft);
 }
-ls_bit64 struct_parse_decl(Parser *p);
-
 
 // ============================================================
 // struct / enum / typedef
@@ -5018,8 +4972,6 @@ ls_bit64 struct_typedef_check(Parser *p, SymTab *st, ls_bit64 d){
     symtab_insert(st, SYM_TYPE, alias_ptr, alias_len, d, base, 0, 0);
     return 0;
 }
-ls_bit64 struct_typedef_parse(Parser *p);
-
 
 ls_bit64 struct_typedef_parse(Parser *p){
     ls_bit64 line = tok_cur_line(p);
@@ -5066,8 +5018,6 @@ ls_bit64 struct_typename_add(Parser *p, ls_bit64 name_ptr, ls_bit64 len){
     p.n_type_names = p.n_type_names + 1;
     return 0;
 }
-ls_bit64 struct_typename_has(Parser *p, ls_bit64 name_ptr, ls_bit64 len);
-
 
 ls_bit64 struct_typename_has(Parser *p, ls_bit64 name_ptr, ls_bit64 len){
 
@@ -5097,8 +5047,6 @@ ls_bit64 struct_typename_has(Parser *p, ls_bit64 name_ptr, ls_bit64 len){
  * 前缀：func_，跨类：func_expr_*（函数+表达式）
  */
 
-
-ls_bit64 func_build(IrBuilder *ib, ls_bit64 ast_id);
 
 
 // 函数：前向/extern 跳过 → 建 IR 函数 → 签名哈希 → 契约 → 作用域 → 参数 → body → 兜底 return
@@ -5164,7 +5112,6 @@ ls_bit64 func_build(IrBuilder *ib, ls_bit64 ast_id){
     ib.current_func_node = 0;
     return 0;
 }
-ls_bit64 func_build_signature_hash(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid);
 
 
 // 函数签名哈希（对齐 C 版 fn->func_sig_hash）
@@ -5177,8 +5124,6 @@ ls_bit64 func_build_signature_hash(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid)
     fsh_set[fid] = func_compute_sig_hash(ib, ast_id, name_ptr, name_len);
     return 0;
 }
-ls_bit64 func_build_contracts(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid);
-
 
 // 提取契约（对齐 C 版 IrFunc.contracts：type/cond_text/msg/hash）
 // 返回 1 = cblk 分配失败，调用方必须立即 return（原代码此处直接跳出 func_build）
@@ -5273,8 +5218,6 @@ ls_bit64 func_build_contracts(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid){
     };
     return 0;
 }
-ls_bit64 func_build_params(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid);
-
 
 // 参数插（含参数类型登记）
 ls_bit64 func_build_params(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid){
@@ -5345,8 +5288,6 @@ ls_bit64 func_build_params(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid){
     }
     return 0;
 }
-ls_bit64 func_build_body(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 函数体构建
 ls_bit64 func_build_body(IrBuilder *ib, ls_bit64 ast_id){
@@ -5355,8 +5296,6 @@ ls_bit64 func_build_body(IrBuilder *ib, ls_bit64 ast_id){
     or (body != 0) { control_build_block(ib, body); };
     return 0;
 }
-ls_bit64 func_build_default_ret(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid);
-
 
 // 兜底：函数体最后一条不是 RET 时补默认 return（对齐 C 版 func_build）
 ls_bit64 func_build_default_ret(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid){
@@ -5760,7 +5699,8 @@ ls_bit64 func_compute_sig_hash(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 name_ptr
 
     return h;
 }
-ls_bit64 func_expr_build_auto_protocol_call(IrBuilder *ib, ls_bit64 call_id);
+
+
 ls_bit64 s4_lookup_func_node(IrBuilder *ib, ls_bit64 fname_ptr, ls_bit64 fname_len);
 ls_bit64 s4_call_require_av(IrBuilder *ib, ls_bit64 fn_node, ls_bit64 n_args, ls_bit64 *args_a);
 
@@ -7060,8 +7000,6 @@ ls_bit64 func_traversal_add(ls_bit64 ptr, ls_bit64 len){
     g_trav_n = g_trav_n + 1;
     return 1;
 }
-ls_bit64 func_traversal_has(ls_bit64 ptr, ls_bit64 len);
-
 
 // ★ 按字符串内容比较，不能比指针
 //   同一个函数名在 AST 各处是不同的字符串对象，指针不同
@@ -7092,8 +7030,6 @@ ls_bit64 func_traversal_reset(){
  * 前缀：expr_，跨类：expr_operator_*（表达式+运算）、expr_build_call_contract（表达式+契约）
  */
 
-ls_bit64 expr_arg_has_expr(Parser *p, ls_bit64 arg_id);
-
 
 // ============================================================
 // v3.0 调用点契约：@fun(cond)
@@ -7118,7 +7054,6 @@ ls_bit64 expr_arg_has_expr(Parser *p, ls_bit64 arg_id){
     or (k == AST_CAST) { return 0; };
     return 1;
 }
-ls_bit64 expr_build(IrBuilder *ib, ls_bit64 ast_id);
 
 
 ls_bit64 expr_build(IrBuilder *ib, ls_bit64 ast_id){
@@ -7519,7 +7454,6 @@ ls_bit64 expr_check_s31(Sema *s, Parser *p, ls_bit64 id){
     // 其他表达式全跳过
     return 0;
 }
-ls_bit64 expr_operator_build_binary(IrBuilder *ib, ls_bit64 ast_id);
 
 
 // 二元表达式：分发（短路运算符走单独路径，其余走 operator_emit_binary）
@@ -7531,8 +7465,6 @@ ls_bit64 expr_operator_build_binary(IrBuilder *ib, ls_bit64 ast_id){
     or (op == AST_OP_LOR)  { return expr_build_short_circuit_or(ib, ast_id); };
     return operator_emit_binary(ib, ast_id);
 }
-ls_bit64 expr_build_short_circuit_and(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 逻辑与 && ：短路求值（lhs 假 → 跳过 rhs）
 ls_bit64 expr_build_short_circuit_and(IrBuilder *ib, ls_bit64 ast_id){
@@ -7562,8 +7494,6 @@ ls_bit64 expr_build_short_circuit_and(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_label(ib, ib.current_func, l_end);
     return dst;
 }
-ls_bit64 expr_build_short_circuit_or(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 逻辑或 || ：短路求值（lhs 真 → 跳过 rhs）
 ls_bit64 expr_build_short_circuit_or(IrBuilder *ib, ls_bit64 ast_id){
@@ -7593,8 +7523,6 @@ ls_bit64 expr_build_short_circuit_or(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_label(ib, ib.current_func, l_end);
     return dst;
 }
-ls_bit64 operator_emit_binary(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 二元运算：求值 + 浮点提升 + 符号性 + irop 映射 + emit
 ls_bit64 operator_emit_binary(IrBuilder *ib, ls_bit64 ast_id){
@@ -7664,8 +7592,6 @@ ls_bit64 operator_emit_binary(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_binary(ib, ib.current_func, irop, dst, lhs_x, rhs_x);
     return dst;
 }
-ls_bit64 operator_is_short_circuit(ls_bit64 op);
-
 
 // 是否为短路运算符（LAND/LOR）
 ls_bit64 operator_is_short_circuit(ls_bit64 op){
@@ -7673,8 +7599,6 @@ ls_bit64 operator_is_short_circuit(ls_bit64 op){
     or (op == AST_OP_LOR)  { return 1; };
     return 0;
 }
-ls_bit64 operator_map_to_irop(ls_bit64 op, ls_bit64 is_float);
-
 
 // 运算符 → IR op 映射（纯映射，不含浮点提升/符号性/emit）
 ls_bit64 operator_map_to_irop(ls_bit64 op, ls_bit64 is_float){
@@ -7709,8 +7633,6 @@ ls_bit64 operator_map_to_irop(ls_bit64 op, ls_bit64 is_float){
     or (op == AST_OP_GE)  { return IR_CMP_GE; };
     return 0;
 }
-ls_bit64 expr_operator_build_unary(IrBuilder *ib, ls_bit64 ast_id);
-
 
 
 // 一元表达式
@@ -7840,8 +7762,6 @@ TypeStr *expr_operator_check_unary(Sema *s, Parser *p, ls_bit64 id){
 ls_bit64 expr_parse(Parser *p){
     return expr_parse_assignment(p);
 }
-ls_bit64 expr_parse_additive(Parser *p);
-
 
 ls_bit64 expr_parse_additive(Parser *p){
     ls_bit64 lhs = expr_parse_multiplicative(p);
@@ -7865,8 +7785,6 @@ ls_bit64 expr_parse_additive(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_assignment(Parser *p);
-
 
 ls_bit64 expr_parse_assignment(Parser *p){
     ls_bit64 lhs = expr_parse_logic_or(p);
@@ -7921,8 +7839,6 @@ ls_bit64 expr_parse_assignment(Parser *p){
     ast_set_child2(p, nid, rhs);
     return nid;
 }
-ls_bit64 expr_parse_bit_and(Parser *p);
-
 
 ls_bit64 expr_parse_bit_and(Parser *p){
     ls_bit64 lhs = expr_parse_equality(p);
@@ -7942,8 +7858,6 @@ ls_bit64 expr_parse_bit_and(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_bit_or(Parser *p);
-
 
 ls_bit64 expr_parse_bit_or(Parser *p){
     ls_bit64 lhs = expr_parse_bit_xor(p);
@@ -7963,8 +7877,6 @@ ls_bit64 expr_parse_bit_or(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_bit_xor(Parser *p);
-
 
 ls_bit64 expr_parse_bit_xor(Parser *p){
     ls_bit64 lhs = expr_parse_bit_and(p);
@@ -7987,7 +7899,6 @@ ls_bit64 expr_parse_bit_xor(Parser *p){
 ls_bit64 expr_parse_call(Parser *p, ls_bit64 callee);
 
 
-ls_bit64 expr_unstar_if_closing(Parser *p);
 ls_bit64 expr_parse_call_colon(Parser *p, ls_bit64 callee);
 /* ★ 2026-12-04（移植自举版 2830c4c，对齐 C 版 parse_call_colon）：
      f:5,p:arr / f:(g:c) / f:(x+1)
@@ -8065,8 +7976,6 @@ ls_bit64 expr_parse_call(Parser *p, ls_bit64 callee){
     tok_expect(p, TOK_RPAREN, "expected ')'", 11);
     return cid;
 }
-ls_bit64 expr_parse_comparison(Parser *p);
-
 
 ls_bit64 expr_parse_comparison(Parser *p){
     ls_bit64 lhs = expr_parse_shift(p);
@@ -8092,8 +8001,6 @@ ls_bit64 expr_parse_comparison(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_equality(Parser *p);
-
 
 ls_bit64 expr_parse_equality(Parser *p){
     ls_bit64 lhs = expr_parse_comparison(p);
@@ -8138,8 +8045,6 @@ ls_bit64 expr_parse_int_lit(Parser *p){
     ast_set_int(p, id, v);
     return id;
 }
-ls_bit64 expr_parse_logic_and(Parser *p);
-
 
 ls_bit64 expr_parse_logic_and(Parser *p){
     ls_bit64 lhs = expr_parse_bit_or(p);
@@ -8159,8 +8064,6 @@ ls_bit64 expr_parse_logic_and(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_logic_or(Parser *p);
-
 
 ls_bit64 expr_parse_logic_or(Parser *p){
     ls_bit64 lhs = expr_parse_logic_and(p);
@@ -8180,8 +8083,6 @@ ls_bit64 expr_parse_logic_or(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_multiplicative(Parser *p);
-
 
 ls_bit64 expr_parse_multiplicative(Parser *p){
     ls_bit64 lhs = expr_parse_unary(p);
@@ -8208,8 +8109,6 @@ ls_bit64 expr_parse_multiplicative(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_postfix(Parser *p);
-
 
 ls_bit64 expr_parse_postfix(Parser *p){
     ls_bit64 e = expr_parse_primary(p);
@@ -8248,8 +8147,6 @@ ls_bit64 expr_parse_postfix(Parser *p){
     }
     return e;
 }
-ls_bit64 expr_parse_primary(Parser *p);
-
 
 ls_bit64 expr_parse_primary(Parser *p){
     ls_bit64 k = tok_cur_kind(p);
@@ -8360,8 +8257,6 @@ ls_bit64 expr_parse_primary(Parser *p){
     err_parser_set(p, tok_cur_line(p), tok_cur_col(p), "expected expression语法错误", 31);
     return 0;
 }
-ls_bit64 expr_parse_shift(Parser *p);
-
 
 ls_bit64 expr_parse_shift(Parser *p){
     ls_bit64 lhs = expr_parse_additive(p);
@@ -8385,8 +8280,6 @@ ls_bit64 expr_parse_shift(Parser *p){
     }
     return lhs;
 }
-ls_bit64 expr_parse_unary(Parser *p);
-
 
 ls_bit64 expr_parse_unary(Parser *p){
     ls_bit64 k = tok_cur_kind(p);
@@ -8798,8 +8691,6 @@ ls_bit64 operator_fold_const_int(Parser *p, ls_bit64 ast_id, ls_bit64 *out){
 
     return 0;
 }
-ls_bit64 operator_fold_pred_literal(Sema *s, Parser *p, ls_bit64 cond, ls_bit64 *out_foldable, ls_bit64 *out_val);
-
 
 // 编译期折叠谓词（两个字面量比较）
 //   foldable=1 时 fold_val 为真值（0/1）
@@ -8958,7 +8849,6 @@ ls_bit64 operator_pred_consts_only(Sema *s, Parser *p, ls_bit64 node){
 
 
 
-ls_bit64 control_assign_build(IrBuilder *ib, ls_bit64 ast_id);
 
 
 // 赋值：顶层分发（按 lhs 的 AST 形态分流）
@@ -8976,8 +8866,6 @@ ls_bit64 control_assign_build(IrBuilder *ib, ls_bit64 ast_id){
     or (!(ib.status && IB_ERR_BUILD_ASSIGN )){ib.status = ib.status | IB_ERR_BUILD_ASSIGN;};
     return 0 - 1;
 }
-ls_bit64 control_assign_build_ident(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 赋值：IDENT 分支（普通变量 / 模块级变量 / 复合赋值 / 窄类型截断）
 ls_bit64 control_assign_build_ident(IrBuilder *ib, ls_bit64 ast_id){
@@ -9068,8 +8956,6 @@ ls_bit64 control_assign_build_ident(IrBuilder *ib, ls_bit64 ast_id){
     };
     return 0;
 }
-ls_bit64 struct_expr_build_assign_member(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 赋值：MEMBER 分支（p.x = rhs）
 ls_bit64 struct_expr_build_assign_member(IrBuilder *ib, ls_bit64 ast_id){
@@ -9117,8 +9003,6 @@ ls_bit64 struct_expr_build_assign_member(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_store(ib, ib.current_func, addr_v, smv);
     return 0;
 }
-ls_bit64 array_expr_build_assign(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 赋值：SUBSCRIPT 分支（arr[i] = rhs，含通用元素地址路径）
 ls_bit64 array_expr_build_assign(IrBuilder *ib, ls_bit64 ast_id){
@@ -9158,8 +9042,6 @@ ls_bit64 array_expr_build_assign(IrBuilder *ib, ls_bit64 ast_id){
     or (!(ib.status && IB_ERR_BUILD_ASSIGN )){ib.status = ib.status | IB_ERR_BUILD_ASSIGN;};
     return 0 - 1;
 }
-ls_bit64 expr_build_assign_deref(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 赋值：DEREF 分支（*p = rhs）
 ls_bit64 expr_build_assign_deref(IrBuilder *ib, ls_bit64 ast_id){
@@ -9179,8 +9061,6 @@ ls_bit64 expr_build_assign_deref(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_store(ib, ib.current_func, ptr_v, sdv);
     return 0;
 }
-ls_bit64 control_assign_build_value(IrBuilder *ib, ls_bit64 addr_v, ls_bit64 rhs, ls_bit64 op);
-
 
 // ★ 下标/成员/解引用复合赋值统一处理
 //   问题：arr[i] += v 只做了 STORE，丢了原有值 → 变成覆盖。
@@ -9480,8 +9360,6 @@ ls_bit64 find_fallthrough_stmt(Parser *p, ls_bit64 node){
     or (kind == AST_OR_CHAIN) { return node; };
     return node;
 }
-ls_bit64 control_build_block(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 块
 ls_bit64 control_build_block(IrBuilder *ib, ls_bit64 ast_id){
@@ -9499,8 +9377,6 @@ ls_bit64 control_build_block(IrBuilder *ib, ls_bit64 ast_id){
     // 自管理的作用域，已有各自 pop；control_build_block 的 push 会随所在函数结束一起失效。
     return 0;
 }
-ls_bit64 control_build_if(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // if / else
 ls_bit64 control_build_if(IrBuilder *ib, ls_bit64 ast_id){
@@ -9523,8 +9399,6 @@ ls_bit64 control_build_if(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_label(ib, ib.current_func, l_end);
     return 0;
 }
-ls_bit64 control_build_loop(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // for
 ls_bit64 control_build_loop(IrBuilder *ib, ls_bit64 ast_id){
@@ -9612,8 +9486,6 @@ ls_bit64 control_build_loop(IrBuilder *ib, ls_bit64 ast_id){
     symtab_var_scope_pop(ib);
     return 0;
 }
-ls_bit64 control_build_or_chain(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // or 链
 ls_bit64 control_build_or_chain(IrBuilder *ib, ls_bit64 ast_id){
@@ -9658,8 +9530,6 @@ ls_bit64 control_build_or_chain(IrBuilder *ib, ls_bit64 ast_id){
     ib.or_chain_next_label = saved_next;
     return 0;
 }
-ls_bit64 control_build_or_chain_switch(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // ============================================================
 // or 链 → switch 态（与 C 版 control_build_or_chain_switch 逐项对齐）
@@ -9758,8 +9628,6 @@ ls_bit64 control_build_or_chain_switch(IrBuilder *ib, ls_bit64 ast_id){
     ib.or_chain_next_label = saved_next;
     return 0;
 }
-ls_bit64 control_build_return(IrBuilder *ib, ls_bit64 ast_id);
-
 
 // 返回
 ls_bit64 control_build_return(IrBuilder *ib, ls_bit64 ast_id){
@@ -9803,8 +9671,6 @@ ls_bit64 control_build_return(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_ret(ib, ib.current_func, src);
     return 0;
 }
-ls_bit64 control_build_stmt(IrBuilder *ib, ls_bit64 ast_id);
-
 // 语句分发
 ls_bit64 control_build_stmt(IrBuilder *ib, ls_bit64 ast_id){
     or (ast_id == 0) { return 0; };
@@ -9961,7 +9827,6 @@ ls_bit64 control_check_for_body(Sema *s, Parser *p, ls_bit64 stmt,TypeStr *fn_re
     return 0;
 }
 
-
 ls_bit64 control_check_if_body(Sema *s, Parser *p, ls_bit64 stmt,TypeStr *fn_ret_ts){
     ls_bit64 then_blk = ast_get_child2(p, stmt);
     or (then_blk != 0) { control_check_block(s, p, then_blk,fn_ret_ts); };
@@ -10096,8 +9961,6 @@ ls_bit64 control_check_return(Sema *s, Parser *p, ls_bit64 id, TypeStr *fn_ret_t
     };
     return 0;
 }
-ls_bit64 control_or_chain_body_has_stop_or(Parser *p, ls_bit64 body);
-
 
 ls_bit64 control_or_chain_body_has_stop_or(Parser *p, ls_bit64 body){
     or (body == 0) { return 0; };
@@ -10135,8 +9998,6 @@ ls_bit64 control_or_chain_body_has_stop_or(Parser *p, ls_bit64 body){
     };
     return 0;
 }
-ls_bit64 control_or_chain_body_is_terminal(Parser *p, ls_bit64 body);
-
 
 ls_bit64 control_or_chain_body_is_terminal(Parser *p, ls_bit64 body){
     or (body == 0) { return 0; };
@@ -10150,8 +10011,6 @@ ls_bit64 control_or_chain_body_is_terminal(Parser *p, ls_bit64 body){
     or (k == AST_BREAK) { return 1; };
     return 0;
 }
-ls_bit64 control_or_chain_cond_is_eq_ident_int(Parser *p, ls_bit64 cond);
-
 
 // ============================================================
 // or 链 → switch 分派标记（与 C 版 parser.c 逐项对齐）
@@ -10166,8 +10025,6 @@ ls_bit64 control_or_chain_cond_is_eq_ident_int(Parser *p, ls_bit64 cond){
     or (ast_get_kind(p, rhs) != AST_INT_LIT) { return 0; };
     return 1;
 }
-ls_bit64 control_or_chain_mark_dispatch(Parser *p, ls_bit64 chain);
-
 
 ls_bit64 control_or_chain_mark_dispatch(Parser *p, ls_bit64 chain){
     ls_bit64 n = ast_child_count(p, chain);
@@ -10198,8 +10055,6 @@ ls_bit64 control_or_chain_mark_dispatch(Parser *p, ls_bit64 chain){
     }
     return 0;
 }
-ls_bit64 control_parse_block(Parser *p);
-
 
 // ============================================================
 // 语句
@@ -10233,8 +10088,6 @@ ls_bit64 control_parse_block(Parser *p){
     tok_expect(p, TOK_RBRACE, "expected '}'", 10);
     return blk;
 }
-ls_bit64 control_parse_expr_stmt(Parser *p);
-
 
 ls_bit64 control_parse_expr_stmt(Parser *p){
     ls_bit64 line = tok_cur_line(p);
@@ -10248,8 +10101,6 @@ ls_bit64 control_parse_expr_stmt(Parser *p){
     ast_set_child1(p, sid, e);
     return sid;
 }
-ls_bit64 control_parse_for(Parser *p);
-
  
 ls_bit64 control_parse_for(Parser *p){
     // 4 段报错共用的 hint 缓冲（无名语言没有块作用域，声明一次即可）
@@ -10411,8 +10262,6 @@ ls_bit64 control_parse_for(Parser *p){
     or (extra != 0) { ast_set_int(p, nid, extra); };
     return nid;
 }
-ls_bit64 control_parse_if(Parser *p);
-
 
 ls_bit64 control_parse_if(Parser *p){
     ls_bit64 line = tok_cur_line(p);
@@ -10435,8 +10284,6 @@ ls_bit64 control_parse_if(Parser *p){
     err_parser_set_ex(p, line, col,"if 已废弃，请用 or 链（if(C){A}else{B} → or(C){A}or(1){B};）", 71,hi_p, hi_len);
     return 0;
 }
-ls_bit64 control_parse_or_chain(Parser *p);
-
 
 ls_bit64 control_parse_or_chain(Parser *p){
     ls_bit64 line = tok_cur_line(p);
@@ -10485,8 +10332,6 @@ ls_bit64 control_parse_or_chain(Parser *p){
 
     return chain;
 }
-ls_bit64 control_parse_return(Parser *p);
-
 
 ls_bit64 control_parse_return(Parser *p){
     ls_bit64 line = tok_cur_line(p);
@@ -10504,8 +10349,6 @@ ls_bit64 control_parse_return(Parser *p){
     or (expr != 0) { ast_set_child1(p, rid, expr); };
     return rid;
 }
-ls_bit64 control_parse_stmt(Parser *p);
-
 
 // 语句分发：按当前 token 种类分流（详见各分支函数）
 ls_bit64 control_parse_stmt(Parser *p){
@@ -10545,16 +10388,12 @@ ls_bit64 control_parse_stmt(Parser *p){
 
     return control_parse_expr_stmt(p);
 }
-ls_bit64 control_parse_stmt_const(Parser *p);
-
 
 // const 声明语句：const 后走 C 风格声明
 ls_bit64 control_parse_stmt_const(Parser *p){
     tok_advance(p);
     return var_array_struct_parse_decl_c_style(p,1);
 }
-ls_bit64 control_parse_stmt_loopstop(Parser *p);
-
 
 // loopStop 语句（break）
 ls_bit64 control_parse_stmt_loopstop(Parser *p){
@@ -10565,8 +10404,6 @@ ls_bit64 control_parse_stmt_loopstop(Parser *p){
     ls_bit64 nid = ast_new(p, AST_BREAK, line, col);
     return nid;
 }
-ls_bit64 control_parse_stmt_ornext(Parser *p);
-
 
 // stop_or 语句（orNext）
 ls_bit64 control_parse_stmt_ornext(Parser *p){
@@ -10577,8 +10414,6 @@ ls_bit64 control_parse_stmt_ornext(Parser *p){
     ls_bit64 nid = ast_new(p, AST_STOP_OR, line, col);
     return nid;
 }
-ls_bit64 control_parse_stmt_ident(Parser *p);
-
 
 // IDENT 开头：C 风格变量声明 或 表达式
 ls_bit64 control_parse_stmt_ident(Parser *p){
@@ -10597,8 +10432,6 @@ ls_bit64 control_parse_stmt_ident(Parser *p){
     /* 其他 → 表达式 */
     return control_parse_expr_stmt(p);
 }
-ls_bit64 contract_parse_stmt_at(Parser *p);
-
 
 // 语句级 @（函数契约 / 非法 @）
 ls_bit64 contract_parse_stmt_at(Parser *p){
@@ -10622,8 +10455,6 @@ ls_bit64 contract_parse_stmt_at(Parser *p){
                  "正确写法：@funA(x) / return @(条件); / T x = @(条件)(初值);", 70);
     return 0;
 }
-ls_bit64 err_parse_void_var(Parser *p);
-
 
 // void / ls_void 不能声明变量
 ls_bit64 err_parse_void_var(Parser *p){
@@ -10631,8 +10462,6 @@ ls_bit64 err_parse_void_var(Parser *p){
               "void/ls_void 不能声明变量", 31);
     return 0;
 }
-ls_bit64 control_switch_int_to_dec(ls_bit64 buf, ls_bit64 cap, ls_bit64 v);
-
 
 ls_bit64 control_switch_int_to_dec(ls_bit64 buf, ls_bit64 cap, ls_bit64 v){
     ls_bit64 *b[] = buf;
@@ -10708,7 +10537,6 @@ ls_bit64 control_switch_str_to_int(ls_bit64 p, ls_bit64 len){
  * 前缀：contract_，跨类：contract_func_*（契约+函数）、contract_var_*（契约+变量）
  */
 
-ls_bit64 contract_build_return(IrBuilder *ib, ls_bit64 ast_id);
 
 
 // 返回契约 return @(P);
@@ -10753,8 +10581,6 @@ ls_bit64 contract_build_return(IrBuilder *ib, ls_bit64 ast_id){
     ir_emit_ret(ib, ib.current_func, ret_v);
     return 0;
 }
-ls_bit64 contract_check_return(Sema *s, Parser *p, ls_bit64 id, TypeStr *fn_ret_ts);
-
 
 // 返回契约：return @(P);
 ls_bit64 contract_check_return(Sema *s, Parser *p, ls_bit64 id, TypeStr *fn_ret_ts){
@@ -10810,9 +10636,6 @@ ls_bit64 contract_check_return(Sema *s, Parser *p, ls_bit64 id, TypeStr *fn_ret_
 // 函数协议 @名(传参列表) 的 IR 构造（v3.0 协议版）
 //   路径 A（全无表达式）：求值全部传参 → 协议打印 → PARAM/CALL
 //   路径 B（有表达式）：逐个传参，有表达式的按契约走（可折叠→折叠；不可→CONTRACT_CHECK）
-ls_bit64 contract_func_build_call(IrBuilder *ib, ls_bit64 ast_id);
-
-
 // 分发器：前置校验 → 探测 → 路径 A / 路径 B
 ls_bit64 contract_func_build_call(IrBuilder *ib, ls_bit64 ast_id){
     Parser *p = ib.p;
@@ -10837,9 +10660,6 @@ ls_bit64 contract_func_build_call(IrBuilder *ib, ls_bit64 ast_id){
 }
 // 纯读：只判断每个传参是否含表达式，不分配 vreg，不发射 IR
 // 返回 1 = 至少一个传参含表达式（走路径 B）；0 = 全部无表达式（走路径 A）
-ls_bit64 contract_func_build_call_probe_expr(Parser *p, ls_bit64 args_blk, ls_bit64 n_args);
-
-
 // 纯读：探测传参列表是否含表达式（原 has_any_expr 计算段）
 ls_bit64 contract_func_build_call_probe_expr(Parser *p, ls_bit64 args_blk, ls_bit64 n_args){
     ls_bit64 has_any_expr = 0;
@@ -10854,9 +10674,6 @@ ls_bit64 contract_func_build_call_probe_expr(Parser *p, ls_bit64 args_blk, ls_bi
     return has_any_expr;
 }
 // 路径 A（全无表达式）：求值全部传参 → 协议打印 → PARAM/CALL
-ls_bit64 contract_func_build_call_path_a(IrBuilder *ib, ls_bit64 ast_id);
-
-
 // 路径 A：全无表达式 → 三阶段（求值收集 → 协议打印 → PARAM）+ 浮点标记 + CALL
 //   结构与自举侧 build_call_contract 一致。
 ls_bit64 contract_func_build_call_path_a(IrBuilder *ib, ls_bit64 ast_id){
@@ -10936,9 +10753,6 @@ ls_bit64 contract_func_build_call_path_a(IrBuilder *ib, ls_bit64 ast_id){
     return dst2;
 }
 // 路径 B（有表达式）：逐参求值 + 契约守卫 + PROTOCOL_PRINT + PARAM + CALL
-ls_bit64 contract_func_build_call_path_b(IrBuilder *ib, ls_bit64 ast_id);
-
-
 // 路径 B：有表达式 → av_arr 暂存 → 打印 → PARAM → CALL（含返回类型浮点标记）
 ls_bit64 contract_func_build_call_path_b(IrBuilder *ib, ls_bit64 ast_id){
     Parser *p = ib.p;
@@ -11149,7 +10963,6 @@ ls_bit64 contract_func_check_call(Sema *s, Parser *p, ls_bit64 id){
 
     return 0;
 }
-ls_bit64 contract_func_parse_call(Parser *p);
 
 
 // 函数协议 @名(传参列表)
@@ -11335,8 +11148,6 @@ ls_bit64 contract_func_record_call(IrBuilder *ib, ls_bit64 cond_ast,
     fnnc[fid] = nc + 1;
     return 0;
 }
-ls_bit64 contract_parse_at_cond(Parser *p);
-
 
 // ------------------------------------------------------------
 // 契约独立解析区（横向分解：契约的事在契约区做完，做完就回调用点）
@@ -11378,8 +11189,6 @@ ls_bit64 contract_parse_at_cond(Parser *p){
     tok_advance(p);   // ')'
     return cond;
 }
-ls_bit64 contract_parse_return(Parser *p);
-
 
 // ------------------------------------------------------------
 // return 之后的 @ 分派
@@ -11420,15 +11229,11 @@ ls_bit64 contract_parse_return(Parser *p){
     ast_set_flags(p, nid, AST_FLAG_CONTRACT_RUNTIME);
     return nid;
 }
-ls_bit64 contract_pred_const_node_is_literal(Parser *p, ls_bit64 node);
-
 ls_bit64 contract_pred_const_node_is_literal(Parser *p, ls_bit64 node){
     or (node == 0) { return 0; };
     or (ast_get_kind(p, node) == AST_INT_LIT) { return 1; };
     return 0;
 }
-ls_bit64 contract_pred_contains_ident(Parser *p, ls_bit64 node, ls_bit64 name_ptr, ls_bit64 name_len);
-
 
 // 谓词是否引用了 init 表达式里出现的任一变量
 ls_bit64 contract_pred_contains_ident(Parser *p, ls_bit64 node,
@@ -11453,8 +11258,6 @@ ls_bit64 contract_pred_contains_ident(Parser *p, ls_bit64 node,
     or (contract_pred_contains_ident(p, ast_get_child3(p, node), name_ptr, name_len) == 1) { return 1; };
     return 0;
 }
-ls_bit64 contract_pred_has_at(Parser *p, ls_bit64 node);
-
 
 // 函数协议 @名(传参列表) 语义检查（v3.0 协议版）
 //   传参无表达式（IDENT / 字面量 / 下标 / 成员 / 解引用 / 强转）→ 只做符号检查
@@ -11479,8 +11282,6 @@ ls_bit64 contract_pred_has_at(Parser *p, ls_bit64 node){
     or (contract_pred_has_at(p, ast_get_child3(p, node)) == 1) { return 1; };
     return 0;
 }
-ls_bit64 contract_pred_is_foldable(IrBuilder *ib, ls_bit64 cond);
-
 
 // 谓词能否编译期折叠（三个契约共用）
 //   1 = 能折叠（不生成运行期守卫）
@@ -11524,8 +11325,6 @@ ls_bit64 contract_pred_operands_literal(Parser *p, ls_bit64 cond){
     or (r == 0 || ast_get_kind(p, r) != AST_INT_LIT) { return 0; };
     return 1;
 }
-ls_bit64 contract_pred_refs_any_of(Parser *p, ls_bit64 cond, ls_bit64 init);
-
 
 ls_bit64 contract_pred_refs_any_of(Parser *p, ls_bit64 cond, ls_bit64 init){
     or (cond == 0) { return 0; };
@@ -11543,8 +11342,6 @@ ls_bit64 contract_pred_refs_any_of(Parser *p, ls_bit64 cond, ls_bit64 init){
     or (contract_pred_refs_any_of(p, cond, ast_get_child2(p, init)) == 1) { return 1; };
     return 0;
 }
-ls_bit64 contract_record_simple(IrBuilder *ib, ls_bit64 cond_ast, ls_bit64 target_ptr, ls_bit64 target_len, ls_bit64 ctype);
-
 
 // ------------------------------------------------------------
 // 契约 IR 区（横向分解）：返回契约 / 变量契约
@@ -11702,8 +11499,6 @@ ls_bit64 contract_switch_set_strict(Sema *s, ls_bit64 strict){
 ls_bit64 contract_switch_strict_enabled(){
     return g_contract_strict;
 }
-ls_bit64 contract_var_build(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 name_ptr, ls_bit64 name_len);
-
 
 // 变量契约 T x = @(P)(E);
 //   调用前 var_array_struct_build_decl 已：登记 vreg → 求初始值写回
@@ -11732,8 +11527,6 @@ ls_bit64 contract_var_build(IrBuilder *ib, ls_bit64 ast_id,
     contract_record_simple(ib, cond, name_ptr, name_len, 9);
     return 0;
 }
-ls_bit64 contract_var_check(Sema *s, Parser *p, ls_bit64 cid, ls_bit64 name_ptr, ls_bit64 name_len);
-
 
 // 变量契约：T x = @(P)(E);   （已在外部 symtab_insert 登记 x）
 ls_bit64 contract_var_check(Sema *s, Parser *p, ls_bit64 cid,
@@ -11802,8 +11595,6 @@ ls_bit64 contract_var_check(Sema *s, Parser *p, ls_bit64 cid,
     or (init != 0) { expr_check(s, p, init); };
     return 0;
 }
-ls_bit64 contract_var_parse(Parser *p);
-
 
 // 变量契约：'=' 已消费，tok_cur_kind == TOK_AT
 //   T x = @(P)(E);   初始值必须用括号包住
@@ -13752,8 +13543,6 @@ ls_bit64 diag_check_cmp_neg(Parser *p, ls_bit64 ast_id,
     ls_print_str_fd(2, "\n", 1);
     return 0;
 }
-ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent);
-
 
 ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
     or (id == 0) { return 0; };
@@ -14159,8 +13948,6 @@ ls_bit64 diag_dump_ast(Parser *p, ls_bit64 id, ls_bit64 indent){
     ls_print_ln();
     return 0;
 }
-ls_bit64 diag_dump_indent(ls_bit64 n);
-
 
 // ============================================================
 // diag_dump_ast（对齐 C 版 ls_ast_dump）
@@ -14283,9 +14070,6 @@ ls_bit64 diag_record(ls_bit64 name_ptr, ls_bit64 name_len,
     g_diag_n = i + 1;
     return 0;
 }
-ls_bit64 diag_reset();
-
-
 // 首次调用时分配 4 张表（各 DIAG_CAP * 8 字节），之后只清计数。
 ls_bit64 diag_reset(){
     or (g_diag_name_ptr == 0) {
@@ -17014,8 +16798,6 @@ Parser *parser_new(ls_bit64 src, ls_bit64 src_len, ls_bit64 init_cap){
 // 为什么 top1 在最后：top1 要列出全部类型，类型声明区
 // （bitSort / extern / struct）本来就在文件头，先扫类型再列清单更自然。
 // ============================================================
-ls_bit64 pseudo_name_slot(ls_bit64 ptr, ls_bit64 len);
-ls_bit64 pseudo_top_scan(Parser *p);
 
 
 // 判断一个名字是哪个伪函数：返回文件顺序号 1..4（top1=1, top2=2, top3=3, top4=4）
@@ -17138,7 +16920,6 @@ ls_bit64 parser_parse_module(Parser *p);
 // 不构建 AST 节点（伪函数体不参与 IR/codegen）。
 // ============================================================
 ls_bit64 *name_grow(ls_bit64 *old_m, ls_bit64 old_n, ls_bit64 new_cap);
-ls_bit64 pseudo_collect_names(Parser *p, ls_bit64 open_brace_pos, ls_bit64 *out_ptrs, ls_bit64 *out_lens, ls_bit64 *inout_n);
 
 
 // 收集伪函数体里的名字，返回匹配 '}' 的 token 下标
