@@ -4120,7 +4120,9 @@ ls_bit64 array_expr_build_elem_addr(IrBuilder *ib, ls_bit64 sub_id){
     or (n_idx == 0) { return 0 - 1; };
 
     // 2) 算基址 vreg + 各维 stride
-    ls_bit64 base_vreg = 0 - 1;
+    // ★ 必须 ls_bit64_symbol：下面用 base_vreg < 0 判 struct_expr_build_member_addr 的 0-1 错误哨兵，
+    //   无符号 ls_bit64 下恒假会漏检。见任务3无符号比较隐患。
+    ls_bit64_symbol base_vreg = 0 - 1;
     ls_bit64 n_dims = 0;
     // 供下标 stride 现场重算（不走数组，用 8 个标量 + 展开赋值）
     ls_bit64 dr0 = 0;
@@ -4271,7 +4273,7 @@ ls_bit64 array_expr_build_subscript(IrBuilder *ib, ls_bit64 ast_id){
     // ===== 情况 D：p.field[i]、p.field[i][j]、arr[i][j]（通用元素地址）=====
     or (arr_id != 0 && (ast_get_kind(p, arr_id) == AST_MEMBER_ACCESS
                         || ast_get_kind(p, arr_id) == AST_ARRAY_SUBSCRIPT)) {
-        ls_bit64 ea = array_expr_build_elem_addr(ib, ast_id);
+        ls_bit64_symbol ea = array_expr_build_elem_addr(ib, ast_id);
         or (ea < 0) {
             or (!(ib.status && IB_ERR_BUILD_SUBSCRIPT )){ib.status = ib.status | IB_ERR_BUILD_SUBSCRIPT;};
             return 0 - 1;
@@ -4583,7 +4585,9 @@ ls_bit64 struct_check_decl(Parser *p, SymTab *st, ls_bit64 d){
 
 
 ls_bit64 struct_expr_build_member(IrBuilder *ib, ls_bit64 ast_id){
-    ls_bit64 addr_v = struct_expr_build_member_addr(ib, ast_id);
+    // ★ 必须 ls_bit64_symbol：struct_expr_build_member_addr 用 0-1(全1位) 作错误哨兵，
+    //   无符号 ls_bit64 下 `< 0` 恒假 → 错误哨兵漏检。见任务3无符号比较隐患。
+    ls_bit64_symbol addr_v = struct_expr_build_member_addr(ib, ast_id);
     or (addr_v < 0) {
         or (!(ib.status && IB_ERR_BUILD_MEMBER )){ib.status = ib.status | IB_ERR_BUILD_MEMBER;};
         return 0 - 1;
@@ -5349,7 +5353,8 @@ ls_bit64 func_build_default_ret(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid){
         or (bf_void == 0 && bf_rn != 0) {
             ls_bit64 bf_rnp = ast_get_name_ptr(p, bf_rn);
             ls_bit64 bf_rnl = ast_get_name_len(p, bf_rn);
-            ls_bit64 bf_dst = var_lookup(ib, bf_rnp, bf_rnl);
+            // ★ 必须 ls_bit64_symbol：var_lookup 未找到返回 0-1，无符号下 >=0 / <0 判断失真。见任务3。
+            ls_bit64_symbol bf_dst = var_lookup(ib, bf_rnp, bf_rnl);
             or (bf_dst >= 0) {
                 ir_emit_ret(ib, bf_fid, bf_dst);
             };
@@ -9068,7 +9073,7 @@ ls_bit64 array_expr_build_assign(IrBuilder *ib, ls_bit64 ast_id){
     // 情况 D：p.field[i]/p.field[i][j]/arr[i][j] = rhs（通用元素地址）
     // Bug 规避：这段判定放在独立函数里算，避免与外层大函数的栈槽撞车
     or (array_assign_is_general(ib, arr_id) == 1) {
-        ls_bit64 ea = array_expr_build_elem_addr(ib, lhs_id);
+        ls_bit64_symbol ea = array_expr_build_elem_addr(ib, lhs_id);
         or (ea < 0) {
             or (!(ib.status && IB_ERR_BUILD_ASSIGN )){ib.status = ib.status | IB_ERR_BUILD_ASSIGN;};
             return 0 - 1;
@@ -10617,7 +10622,8 @@ ls_bit64 contract_build_return(IrBuilder *ib, ls_bit64 ast_id){
     contract_record_simple(ib, cond, 0, 0, 8);
 
     // 成功：返回被检查的值（谓词 lhs）；非比较谓词返回 1
-    ls_bit64 ret_v = 0 - 1;
+    // ★ 必须 ls_bit64_symbol：expr_build 失败返回 0-1，用 ret_v < 0 判错误，无符号下恒假漏检。见任务3。
+    ls_bit64_symbol ret_v = 0 - 1;
     or (ast_get_kind(p, cond) == AST_BINARY) {
         ret_v = expr_build(ib, ast_get_child1(p, cond));
     };
