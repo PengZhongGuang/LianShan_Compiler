@@ -3474,6 +3474,21 @@ ls_bit64 symtab_check_redecl_local(Sema *s, Parser *p, ls_bit64 stmt,
     or (pn[pj] == stmt) { return 0; };
     ls_bit64 *pk[] = st.sym_kind;
 
+    /* ★ 2026-12-05（协议返回值变量语义）：显式声明名 == 当前函数 ENSURE 返回值名
+       → 报专用文案（爸爸定） */
+    ls_bit64 cf_n = s.cur_func;
+    or (cf_n != 0) {
+        ls_bit64 cf_rn = ast_get_child5(p, cf_n);
+        or (cf_rn != 0 && ast_get_name_len(p, cf_rn) == name_len &&
+            util_str_eq(ast_get_name_ptr(p, cf_rn), name_len, name_ptr, name_len) == 1) {
+            symtab_err_with_name(s, p, line, col,
+                                 "声明的 '", 8,
+                                 name_ptr, name_len,
+                                 "' 与协议定义的返回变量名重名", 38);
+            return 0;
+        };
+    };
+
     or (pk[pj] == SYM_PARAM) {
         symtab_err_with_name(s, p, line, col,
                              "局部变量 '", 14,
@@ -5330,11 +5345,30 @@ ls_bit64 func_build_default_ret(IrBuilder *ib, ls_bit64 ast_id, ls_bit64 fid){
             bf_z = ir_new_vreg(ib, bf_fid);
             ir_emit_mov_imm(ib, bf_fid, bf_z, 0);
         };
-        /* 隐式返回 —— 写隐式返回值 + ENSURE 守卫 */
+        /* 隐式返回 —— ENSURE 守卫（兜底不写值：协议变量已在函数体内赋好，
+           写 0 会覆盖。只发守卫，读当前协议变量值）。 */
         or (bf_void == 0) {
-            s41_return_ensure(ib, ast_id, bf_z);
+            s41_ensure_guard(ib, ast_id);
         };
-        ir_emit_ret(ib, bf_fid, 0 - 1);
+        /* ★ 2026-12-05（协议返回值变量语义）：有协议变量时兜底返回它，否则返回 -1 */
+        ls_bit64 bf_rn = ast_get_child5(p, ast_id);
+        or (bf_void == 0 && bf_rn != 0) {
+            ls_bit64 bf_rnp = ast_get_name_ptr(p, bf_rn);
+            ls_bit64 bf_rnl = ast_get_name_len(p, bf_rn);
+            ls_bit64 bf_dst = var_lookup(ib, bf_rnp, bf_rnl);
+            or (bf_dst >= 0) {
+                ir_emit_ret(ib, bf_fid, bf_dst);
+            };
+            or (bf_dst < 0) {
+                ir_emit_ret(ib, bf_fid, 0 - 1);
+            };
+        };
+        or (bf_void == 0 && bf_rn == 0) {
+            ir_emit_ret(ib, bf_fid, 0 - 1);
+        };
+        or (bf_void != 0) {
+            ir_emit_ret(ib, bf_fid, 0 - 1);
+        };
     };
 
     return 0;
@@ -5368,8 +5402,15 @@ ls_bit64 func_check_body(Sema *s, Parser *p, ls_bit64 d){
         ls_bit64 rn = ast_get_child5(p, d);
         ls_bit64 rt = ast_get_child3(p, d);
         or (ens_n != 0 && rn != 0 && rt != 0) {
-            symtab_insert(s.st, SYM_VAR, ast_get_name_ptr(p, rn),
-                          ast_get_name_len(p, rn), rn, rt, 0, 0);
+            /* ★ 2026-12-05（职责分家，爸爸定）：ENSURE 返回协议只管返回值，
+               形参一律归 REQUIRE。ENSURE 首标识符若与形参重名 → 报错。 */
+            ls_bit64 rnp = ast_get_name_ptr(p, rn);
+            ls_bit64 rnl = ast_get_name_len(p, rn);
+            or (ensure_param_name_exists(p, d, rnp, rnl) == 1) {
+                err_sema_add(s, ast_get_line(p, rn), ast_get_col(p, rn),
+                    "ENSURE 返回协议只管返回值：形参请用 REQUIRE 声明", 52);
+            };
+            symtab_insert(s.st, SYM_VAR, rnp, rnl, rn, rt, 0, 0);
         };
     };
 
@@ -5517,7 +5558,10 @@ ls_bit64 func_check_body(Sema *s, Parser *p, ls_bit64 d){
             // ★ 2026-12-04：判「缺兜底」用 stmt_always_exits（所有路径都离开），
             //   与 C 侧一致；control_body_has_return 只判「出现过 return」，偏宽。
             ls_bit64 all_exit = stmt_always_exits(p, body);
-            or (ret_is_void == 0 && all_exit == 0) {
+            /* ★ 2026-12-05（协议返回值变量语义）：有协议返回值变量（child5 非 0）时，
+               函数尾天然有兜底 return funcValue，不再要求所有路径都有 return。 */
+            ls_bit64 bd_rn = ast_get_child5(p, d);
+            or (ret_is_void == 0 && all_exit == 0 && bd_rn == 0) {
                 // 定位到最后一条不必然离开的语句（or 链 → `or` 行），找不到退回签名行
                 ls_bit64 ffs = find_fallthrough_stmt(p, body);
                 ls_bit64 e_line = ast_get_line(p, d);
@@ -5938,8 +5982,8 @@ ls_bit64 s4_lookup_func_node(IrBuilder *ib, ls_bit64 fname_ptr, ls_bit64 fname_l
 ls_bit64 s41_set_ret_val(IrBuilder *ib, ls_bit64 fn_node, ls_bit64 val_v){
     or (fn_node == 0 || val_v < 0) { return 0; };
     Parser *p = ib.p;
-    ls_bit64 f = ast_get_flags(p, fn_node);
-    or ((f & AST_FLAG_FUNC_HAS_ENSURE_RET) == 0) { return 0; };
+    /* ★ 2026-12-05：判据从 HAS_ENSURE_RET flag 改为「child5 有返回值名」，
+       因为该 flag 全文件从不设置（废弃）。child5 才是真源。 */
     ls_bit64 rn = ast_get_child5(p, fn_node);
     or (rn == 0) { return 0; };
     ls_bit64 rnp = ast_get_name_ptr(p, rn);
@@ -5976,8 +6020,14 @@ ls_bit64 s41_ensure_guard(IrBuilder *ib, ls_bit64 fn_node){
    src：return 表达式的 vreg（<0 表示无返回值，此时只发守卫） */
 ls_bit64 s41_return_ensure(IrBuilder *ib, ls_bit64 fn_node, ls_bit64 src){
     or (fn_node == 0) { return 0; };
-    /* ★ 2026-12-04（对齐 C 版 build_return）：不再写隐式返回值变量（C 版没有这东西），
-       只发 ENSURE 守卫。src 保持没用到 —— 保留参数是为了不改调用点。 */
+    /* ★ 2026-12-05（协议返回值变量语义，对齐 C 版 build_return）：
+       有协议返回值变量（child5 非 0）时，先把 return 表达式的值写进协议变量，
+       再求 ENSURE 守卫（此时读的就是刚写的新值）。无协议变量时只发守卫（旧语义）。 */
+    Parser *p = ib.p;
+    ls_bit64 rn = ast_get_child5(p, fn_node);
+    or (rn != 0 && src >= 0) {
+        s41_set_ret_val(ib, fn_node, src);
+    };
     s41_ensure_guard(ib, fn_node);
     return 1;
 }
@@ -6786,6 +6836,9 @@ ls_bit64 func_parse_decl(Parser *p, ls_bit64 is_static, ls_bit64 is_extern, ls_b
     /* ★ 2026-12-04（移植自举版 2830c4c）：确保条件 AST 挂到 child4、返回值名挂到 child5。
        构造函数时若 ENSURE 解析发生在别处，这里兜底补齐。 */
     ast_set_child4(p, fid, ensure_expr);
+    /* ★ 2026-12-05 修：普通（非 colon）分支此前漏挂 child5 → ENSURE 返回值变量名丢失，
+       sema/IR 都拿不到 → `return funcValue;` 报 check_ident 未定义。补上。 */
+    ast_set_child5(p, fid, ensure_ret_name);
     /* ★ 2026-12-04（对齐自举版 2830c4c）：
        ① 不再校验「返回值名与参数名冲突」—— ENSURE 表达式里第一个标识符
           常常就是形参（`b != 0 && a / b > 0`），必然误报。
