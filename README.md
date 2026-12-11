@@ -37,7 +37,7 @@ src/
 libls_baselib.lslib     基础库（来自 LianShan_BaseLibrary）
 libls_platform.lslib    平台库（来自 LianShan_BaseLibrary）
 GCC_ls_bin              C 侧编译器（第 0 层引导 + 对拍基准）
-main_ls_bin / 2 / 3     自举三层产物（size 分别 1393320 / 1328016 / 1344440）
+main_ls_bin / 2 / 3     自举三层产物（size 分别 1398400 / 1349576 / 1366000）
 include/lianshan.h      平台头
 tests/                  各层对拍 + e2e 用例
 scripts/                对拍/同步检查脚本
@@ -71,9 +71,9 @@ clang -o lsc1 ... L1.o libls_baselib.lslib libls_platform.lslib ...
 | 文件 | 尺寸 | 来源 |
 |------|------|------|
 | GCC_ls_bin   | 520592  | C 侧编译器（编第 0 层） |
-| main_ls_bin  | 1393320 | C 版编 src/main.ls（L1） |
-| main_ls_bin2 | 1328016 | L1 编 src/main.ls（L2） |
-| main_ls_bin3 | 1344440 | L2 编 src/main.ls（L3，最终，L3==L4 收敛） |
+| main_ls_bin  | 1398400 | C 版编 src/main.ls（L1） |
+| main_ls_bin2 | 1349576 | L1 编 src/main.ls（L2） |
+| main_ls_bin3 | 1366000 | L2 编 src/main.ls（L3，最终，L3==L4 收敛） |
 
 ## 5. 归档（历史生产版快照）
 

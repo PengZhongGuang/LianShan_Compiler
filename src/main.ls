@@ -6079,6 +6079,12 @@ ls_bit64 check_enum_decl:(Parser*)p,st:(SymTab*)st,d:(ls_bit64)d;
 ls_bit64 check_typedef_decl:(Parser*)p,st:(SymTab*)st,d:(ls_bit64)d;
 ls_bit64 check_func_decl_s1:(Parser*)p,st:(SymTab*)st,d:(ls_bit64)d;
 ls_bit64 check_var_decl_s1:(Parser*)p,st:(SymTab*)st,d:(ls_bit64)d;
+// ★ 2026-12-11（阶段2）：枚举类型检查专项（对齐自举版 sema.ls）
+ls_bit64 sema_is_enum_type_name:(Sema*)s,p:(Parser*)p,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len;
+ls_bit64 sema_enum_underlying_type:(Sema*)s,p:(Parser*)p,enum_ptr:(ls_bit64)enum_ptr,enum_len:(ls_bit64)enum_len,out_ptr:(ls_bit64*)out_ptr,out_len:(ls_bit64*)out_len,out_w:(ls_bit64*)out_w;
+ls_bit64 sema_enum_type_of_const:(Sema*)s,p:(Parser*)p,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,out_ptr:(ls_bit64*)out_ptr,out_len:(ls_bit64*)out_len;
+ls_bit64 sema_expr_enum_type:(Sema*)s,p:(Parser*)p,id:(ls_bit64)id,out_ptr:(ls_bit64*)out_ptr,out_len:(ls_bit64*)out_len;
+ls_bit64 enum_call_arg_check:(Sema*)s,p:(Parser*)p,param_ts:(TypeStr*)param_ts,arg_node:(ls_bit64)arg_node;
 
 // ===== SymTab 结构体（线性 SoA，无哈希）=====
 // S0 只声明，S1 填逻辑
@@ -7157,6 +7163,173 @@ open ls_bit64 check_enum_decl:(Parser*)p,st:(SymTab*)st,d:(ls_bit64)d{
     return 0;
 }
 
+
+// ★ 2026-12-11（阶段2）：枚举类型检查专项（对齐自举版 sema.ls）
+ls_bit64 sema_is_enum_type_name:(Sema*)s,p:(Parser*)p,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len{
+    or (name_ptr == 0) { return 0; };
+    SymTab *st = s.st;
+    ls_bit64_symbol j = symtab_lookup:st,name_ptr:name_ptr,name_len:name_len;
+    or (j >= st.n_syms) { return 0; };
+    ls_bit64 sk[] = st.sym_kind;
+    or (sk[j] != SYM_TYPE) { return 0; };
+    ls_bit64 sn[] = st.sym_node;
+    ls_bit64 node = sn[j];
+    or (node == 0) { return 0; };
+    ls_bit64 nk = get_ast_kind:p,id:node;
+    or (nk == AST_ENUM_DECL) { return 1; };
+    return 0;
+}
+
+// 取枚举底层整数类型：优先显式 base_type（child1），否则按成员最大值推断宽度。
+//   返回状态：2 = 显式类型（写回 out_ptr/out_len）；1 = 无显式类型需推断（写回推断宽度 out_w）；0 = 不是枚举
+ls_bit64 sema_enum_underlying_type:(Sema*)s,p:(Parser*)p,enum_ptr:(ls_bit64)enum_ptr,enum_len:(ls_bit64)enum_len,out_ptr:(ls_bit64*)out_ptr,out_len:(ls_bit64*)out_len,out_w:(ls_bit64*)out_w{
+    out_ptr[0] = 0;
+    out_len[0] = 0;
+    out_w[0] = 0;
+    SymTab *st = s.st;
+    ls_bit64_symbol j = symtab_lookup:st,name_ptr:enum_ptr,name_len:enum_len;
+    or (j >= st.n_syms) { return 0; };
+    ls_bit64 sk[] = st.sym_kind;
+    or (sk[j] != SYM_TYPE) { return 0; };
+    ls_bit64 sn[] = st.sym_node;
+    ls_bit64 node = sn[j];
+    or (node == 0) { return 0; };
+    ls_bit64 nk = get_ast_kind:p,id:node;
+    or (nk != AST_ENUM_DECL) { return 0; };
+    // 显式底层类型：child1 是 AST_TYPE 节点
+    ls_bit64 bt = get_ast_child1:p,id:node;
+    or (bt != 0) {
+        ls_bit64 btk = get_ast_kind:p,id:bt;
+        or (btk == AST_TYPE) {
+            ls_bit64 bp = get_ast_name_ptr:p,id:bt;
+            ls_bit64 bl = get_ast_name_len:p,id:bt;
+            or (bp != 0) { out_ptr[0] = bp; out_len[0] = bl; return 2; };
+        };
+    };
+    // 无显式类型 → 按成员最大值推断宽度（字节）
+    ls_bit64 n = ast_child_count:p,id:node;
+    ls_bit64 i = 0;
+    ls_bit64 maxv = 0;
+    loop (; i < n ; ; ;) {
+        ls_bit64 v = ast_child:p,id:node,i:i;
+        ls_bit64 vv = get_ast_int:p,id:v;
+        or (vv > maxv) { maxv = vv; };
+        i = i + 1;
+    };
+    ls_bit64 w = 8;
+    or (maxv <= 255) { w = 1; } or (maxv <= 65535) { w = 2; } or (maxv <= 4294967295) { w = 4; } or (1) { w = 8; };
+    out_w[0] = w;
+    return 1;
+}
+
+// 常量名若是某 bitSort 的成员 → 返回所属 bitSort（写 out_ptr/out_len，返回 1）；否则 0。
+ls_bit64 sema_enum_type_of_const:(Sema*)s,p:(Parser*)p,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,out_ptr:(ls_bit64*)out_ptr,out_len:(ls_bit64*)out_len{
+    out_ptr[0] = 0;
+    out_len[0] = 0;
+    or (name_ptr == 0) { return 0; };
+    SymTab *st = s.st;
+    ls_bit64_symbol j = symtab_lookup:st,name_ptr:name_ptr,name_len:name_len;
+    or (j >= st.n_syms) { return 0; };
+    ls_bit64 sk[] = st.sym_kind;
+    or (sk[j] != SYM_CONST) { return 0; };
+    ls_bit64 sn[] = st.sym_node;
+    ls_bit64 node = sn[j];
+    or (node == 0) { return 0; };
+    ls_bit64 k = get_ast_kind:p,id:node;
+    or (k != AST_ENUM_DECL) { return 0; };
+    out_ptr[0] = get_ast_name_ptr:p,id:node;
+    out_len[0] = get_ast_name_len:p,id:node;
+    return 1;
+}
+
+// 表达式若是枚举（仅处理 IDENT：枚举成员常量 → 所属 bitSort；枚举变量 → 其类型是 bitSort）
+ls_bit64 sema_expr_enum_type:(Sema*)s,p:(Parser*)p,id:(ls_bit64)id,out_ptr:(ls_bit64*)out_ptr,out_len:(ls_bit64*)out_len{
+    out_ptr[0] = 0;
+    out_len[0] = 0;
+    or (id == 0) { return 0; };
+    ls_bit64 ek = get_ast_kind:p,id:id;
+    or (ek != AST_IDENT) { return 0; };
+    ls_bit64 np = get_ast_name_ptr:p,id:id;
+    ls_bit64 nl = get_ast_name_len:p,id:id;
+    or (np == 0) { return 0; };
+    // ① 枚举成员常量
+    or (sema_enum_type_of_const:s,p:p,name_ptr:np,name_len:nl,out_ptr:out_ptr,out_len:out_len) { return 1; };
+    // ② 枚举变量：查符号的类型节点（AST_TYPE）名字是否 bitSort 名
+    SymTab *st = s.st;
+    ls_bit64_symbol j = symtab_lookup:st,name_ptr:np,name_len:nl;
+    or (j >= st.n_syms) { return 0; };
+    ls_bit64 stn2[] = st.sym_type_node;
+    ls_bit64 tnode = stn2[j];
+    or (tnode == 0) { return 0; };
+    or (tnode >= p.ast_count) { return 0; };
+    ls_bit64 tnk = get_ast_kind:p,id:tnode;
+    or (tnk != AST_TYPE) { return 0; };
+    ls_bit64 tynp = get_ast_name_ptr:p,id:tnode;
+    ls_bit64 tynl = get_ast_name_len:p,id:tnode;
+    or (tynp == 0) { return 0; };
+    or (sema_is_enum_type_name:s,p:p,name_ptr:tynp,name_len:tynl) {
+        out_ptr[0] = tynp;
+        out_len[0] = tynl;
+        return 1;
+    };
+    return 0;
+}
+
+// ★ 2026-12-11（阶段2）：调用传参枚举专项检查。
+//   返回 1 = 命中枚举（已判定并报错或放行），调用方跳过通用 type_compat。
+//   返回 0 = 与枚举无关，调用方走常规 type_compat。
+ls_bit64 enum_call_arg_check:(Sema*)s,p:(Parser*)p,param_ts:(TypeStr*)param_ts,arg_node:(ls_bit64)arg_node{
+    ls_bit64 eap = 0;
+    ls_bit64 eal = 0;
+    ls_bit64 arg_is_enum = sema_expr_enum_type:s,p:p,id:arg_node,out_ptr:(&eap),out_len:(&eal);
+    ls_bit64 pp = param_ts.ptr;
+    ls_bit64 pl = param_ts.len;
+    ls_bit64 par_is_enum = sema_is_enum_type_name:s,p:p,name_ptr:pp,name_len:pl;
+    or (arg_is_enum == 0 && par_is_enum == 0) { return 0; };
+
+    ls_bit64 ok = 0;
+
+    // ① 枚举 → 枚举：同一 bitSort
+    or (arg_is_enum == 1 && par_is_enum == 1) {
+        or (eal == pl) {
+            or ((str_eq:eap,len:eal,lit:pp,lit_len:pl) == 1) { ok = 1; };
+        };
+    };
+    // ② 枚举 → 整数形参：枚举底层 == 形参类型
+    or (arg_is_enum == 1 && par_is_enum == 0) {
+        ls_bit64 uptr2 = 0;
+        ls_bit64 ulen2 = 0;
+        ls_bit64 uw2 = 0;
+        ls_bit64 st2a = sema_enum_underlying_type:s,p:p,enum_ptr:eap,enum_len:eal,out_ptr:(&uptr2),out_len:(&ulen2),out_w:(&uw2);
+        or (st2a == 2) {
+            or (ulen2 == pl) {
+                or ((str_eq:uptr2,len:ulen2,lit:pp,lit_len:pl) == 1) { ok = 1; };
+            };
+        } or (st2a == 1) {
+            ls_bit64 lit_ptr2 = 0;
+            ls_bit64 lit_len2 = 0;
+            or (uw2 == 1) { lit_ptr2 = as_lit:"ls_bit8"; lit_len2 = 7; }
+            or (uw2 == 2) { lit_ptr2 = as_lit:"ls_bit16"; lit_len2 = 8; }
+            or (uw2 == 4) { lit_ptr2 = as_lit:"ls_bit32"; lit_len2 = 8; }
+            or (uw2 == 8) { lit_ptr2 = as_lit:"ls_bit64"; lit_len2 = 8; };
+            or (lit_len2 == pl) {
+                or ((str_eq:lit_ptr2,len:lit_len2,lit:pp,lit_len:pl) == 1) { ok = 1; };
+            };
+        };
+    };
+    // ③ 整数 → 枚举形参：交回通用 type_compat（避免互递归）
+    or (arg_is_enum == 0 && par_is_enum == 1) {
+        return 0;
+    };
+
+    or (ok == 0) {
+        ls_bit64 _hel = get_ast_line:p,id:arg_node;
+        ls_bit64 _hec = get_ast_col:p,id:arg_node;
+        ls_bit64 _hem = as_lit:"枚举数据类型不匹配";
+        sema_add_error:s,line:_hel,col:_hec,msg_ptr:_hem,msg_len:27;
+    };
+    return 1;
+}
 
 open ls_bit64 check_typedef_decl:(Parser*)p,st:(SymTab*)st,d:(ls_bit64)d{
     ls_bit64 alias_ptr = get_ast_name_ptr(p, d);
@@ -9261,7 +9434,10 @@ ls_bit64 check_call_t:(Sema*)s,p:(Parser*)p,id:(ls_bit64)id{
             ls_bit64 pttv = get_ast_kind(p, arg_node);
             ls_bit64 ptv = param_ts;
             ls_bit64 atv = arg_ts;
-            or (ptv != 0 && atv != 0 && type_compat(param_ts, arg_ts) != 1) {
+            // ★ 2026-12-11（阶段2，对齐自举版 check_call_t 枚举规则）：
+            //   枚举相关传参按底层宽度严格匹配（专项函数 enum_call_arg_check）。
+            ls_bit64 enum_handled = enum_call_arg_check:s,p:p,param_ts:param_ts,arg_node:arg_node;
+            or (enum_handled == 0 && ptv != 0 && atv != 0 && type_compat(param_ts, arg_ts) != 1) {
                 ls_bit64 _hv71 = get_ast_line(p, arg_node);
                 ls_bit64 _hv72 = get_ast_col(p, arg_node);
                 ls_bit64 _hv222 = as_lit:"argument type mismatch in call";
