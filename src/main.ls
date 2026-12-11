@@ -6135,6 +6135,7 @@ open bitGroup SymTab {
     ls_bit64 *field_type_is_struct;   // 字段本身是结构体（嵌套）
     ls_bit64 *field_type_struct_sym;  // 字段若是结构体，指向 SymTab 里该结构体符号索引（0-1 = 无）
     ls_bit64 *field_offset;     // 字节偏移（预计算）
+    ls_bit64 *sym_struct_size;  // 结构体总大小（字节，对齐 C 版 Symbol.struct_size）
 }
 
 
@@ -6328,6 +6329,7 @@ open SymTab * symtab_new(){
     st.field_type_is_struct = 0;
     st.field_type_struct_sym = 0;
     st.field_offset = 0;
+    st.sym_struct_size = 0;
     return st;
 }
 
@@ -6746,6 +6748,7 @@ ls_bit64 symtab_ensure_sym_cap:(SymTab*)st{
     st.sym_param_count = grow_arr(st.sym_param_count, old_bytes, new_bytes);
     st.sym_n_fields     = grow_arr(st.sym_n_fields,     old_bytes, new_bytes);
     st.sym_field_base   = grow_arr(st.sym_field_base,   old_bytes, new_bytes);
+    st.sym_struct_size  = grow_arr(st.sym_struct_size,  old_bytes, new_bytes);
     st.cap_syms = new_cap;
     return 0;
 }
@@ -7015,6 +7018,12 @@ ls_bit64 struct_compute_layout:(SymTab*)st,p:(Parser*)p,d:(ls_bit64)d,sidx:(ls_b
                 // 数组：（flags 维度位；或先按 8 字节宽）简化：有维度位则元素宽按基础类型
                 or (tifloat == 1) { elem = 8; };
             };
+            // ★ 字段元素宽：窄整数按实际字节；浮点/指针/结构体/未知名回退 8
+            or (tdepth > 0 || tistruct == 1) { elem = 8; };
+            or (tdepth == 0 && tistruct == 0) {
+                ls_bit64 w = type_name_width(tptr, tlen);
+                or (w > 0) { elem = w; };
+            };
 
             ls_bit64 fidx = st.n_fields;
             ls_bit64 nfp[] = st.field_name_ptr;   nfp[fidx] = fp;
@@ -7028,9 +7037,15 @@ ls_bit64 struct_compute_layout:(SymTab*)st,p:(Parser*)p,d:(ls_bit64)d,sidx:(ls_b
             ls_bit64 fof[] = st.field_offset;     fof[fidx] = offset;
             st.n_fields = fidx + 1;
 
-            // 偏移推进：数组字段按维度×元素宽（简化按维度标志；否则 8 字节）
-            ls_bit64 step = 8;
-            or (tifloat == 1) { step = 8; };
+            // 偏移推进：数组字段 = 维度乘积 × 元素宽；标量 = 元素宽（窄整数按实际字节）
+            ls_bit64 step = elem;
+            or (ftype != 0 && get_ast_kind(p, ftype) == AST_TYPE) {
+                ls_bit64 fnd = ast_get_n_dims(p, ftype);
+                or (fnd > 0) {
+                    ls_bit64 fsz = ast_get_array_size(p, ftype);
+                    or (fsz > 0) { step = elem * fsz; };
+                };
+            };
             offset = offset + step;
         };
         fi = fi + 1;
@@ -7039,6 +7054,9 @@ ls_bit64 struct_compute_layout:(SymTab*)st,p:(Parser*)p,d:(ls_bit64)d,sidx:(ls_b
     ls_bit64 sfb[] = st.sym_field_base;
     snf[sidx] = st.n_fields - base;
     sfb[sidx] = base;
+    // 结构体总大小（对齐 C 版 Symbol.struct_size；0 字段前向声明记 0）
+    ls_bit64 sss[] = st.sym_struct_size;
+    sss[sidx] = offset;
     return 0;
 }
 
@@ -12850,6 +12868,15 @@ ls_bit64_symbol build_var_decl:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
     or (is_struct == 1 && is_ptr == 0) {
         // 结构体实体：分配数据块 + ADDR
         ls_bit64 vreg_blockd7708 = ls_ir_new_vreg(ib, ib.current_func);
+        // ★ 2026-12-11：先取结构体总大小再分配（对齐 C 版 ir_builder.c:5155 struct_size）
+        SymTab *sst = ib.st;
+        ls_bit64 ssz = 0;
+        or (sst != 0) {
+            ls_bit64 *sssz[] = sst.sym_struct_size;
+            ssz = sssz[struct_sym];
+        };
+        or (ssz <= 0) { ssz = 8; };
+        ls_ir_set_vreg_size(ib, ib.current_func, vreg_blockd7708, ssz);
         ls_bit64 vreg_ptrd7709 = ls_ir_new_vreg(ib, ib.current_func);
         ls_ir_emit_addr(ib, ib.current_func, vreg_ptrd7709, vreg_blockd7708);
 
