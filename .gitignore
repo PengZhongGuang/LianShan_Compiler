@@ -4,3 +4,4 @@ a.s
 build/
 *.o
 tmp/
+.DS_Store

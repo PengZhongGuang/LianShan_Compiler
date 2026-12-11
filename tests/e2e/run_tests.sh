@@ -21,6 +21,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+BASELIB="${BASELIB:-/Users/zihua/Desktop/LianShan_BaseLibrary}"
 LSC="${LSC_OVERRIDE:-$ROOT_DIR/GCC_ls_bin}"
 
 if [ ! -x "$LSC" ]; then
@@ -42,14 +43,15 @@ run_test() {
     # 从注释中提取期望退出码
     # 检查是否是编译失败测试
     if LC_ALL=en_US.UTF-8 grep -qE '期望编译失败' "$ls_file"; then
-        if ( cd "$ROOT_DIR" && "$LSC" "$ls_file" -o "$exe" ) > /dev/null 2>&1; then
+        local asmf="$SCRIPT_DIR/$base.s"
+        if ( cd "$ROOT_DIR" && "$LSC" "$ls_file" -S -o "$asmf" ) > /dev/null 2>&1 && [ -s "$asmf" ]; then
             echo "FAIL  $base (应该编译失败，但成功了)"
             fail=$((fail + 1))
         else
             echo "PASS  $base (编译失败，符合预期)"
             pass=$((pass + 1))
         fi
-        rm -f "$exe"
+        rm -f "$asmf" "$exe"
         return
     fi
 
@@ -61,13 +63,27 @@ run_test() {
         return
     fi
 
-    # ⚠️ 编译器要在工程根目录跑：内部链接写死了 runtime/*.o 相对路径。
-    #    2026-12-01 不 cd 的话，在别的 cwd 下会链接到不存在的 runtime/ → 运行期崩。
-    if ! ( cd "$ROOT_DIR" && "$LSC" "$ls_file" -o "$exe" ) > /dev/null 2>&1; then
+    # ⚠️ 2026-12-11：runtime/*.o 已迁到 BaseLibrary 的 lslib（旧的 -o 直链模式
+    #    写死找 runtime/*.o，已失效）。改成两步：先 -S 编汇编，再 clang 链 lslib。
+    local asm="$SCRIPT_DIR/$base.s"
+    if ! ( cd "$ROOT_DIR" && "$LSC" "$ls_file" -S -o "$asm" ) > /dev/null 2>&1 || [ ! -s "$asm" ]; then
         echo "FAIL  $base (编译失败)"
         fail=$((fail + 1))
+        rm -f "$asm"
         return
     fi
+    if ! clang -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 \
+        -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \
+        "$BASELIB/runtime/ctors_begin.o" "$asm" "$BASELIB/runtime/start.o" \
+        "$BASELIB/libls_baselib.lslib" "$BASELIB/libls_platform.lslib" \
+        -Wl,-rpath,"$ROOT_DIR" -Wl,-rpath,"$BASELIB" \
+        "$BASELIB/runtime/ctors_end.o" -o "$exe" > /dev/null 2>&1; then
+        echo "FAIL  $base (链接失败)"
+        fail=$((fail + 1))
+        rm -f "$asm"
+        return
+    fi
+    rm -f "$asm"
 
     # 运行
     "$exe"
