@@ -1,205 +1,224 @@
-# unknown_Compiler —— 生产侧自举构建
+# Makefile
 #
-# ★ 内部一律用相对路径，外部必须 cd 进来执行。
-#   cd unknown_Compiler && make bin3
+# 连山编译器 · 自举工程
 #
-# 起点：./unkC（本目录，不入库，见 docs/BOOTSTRAP.md）
+# 本工程只保留编译器本体的 6 层（每层一个 .ls）+ main_ls：
+#   src/lexer_ls   src/parser_ls   src/sema_ls   src/ir_ls
+#   src/codegen_ls src/ast_def_ls  src/main_ls
 #
-# target 分层：
-#   unkC  —— 检查自举起点存在（不编译）
-#   self  —— 自洽：./unkC 编 main.ls → unkC_new → unkC_new2，cmp 通过后覆盖 ./unkC
-#   bin3  —— 发布产物：./unkC 编 main.ls 三层 → build/unkC{,2,3}，cmp(p2,p3) 后部署 unkC3
+# 2026-12-08 清理：已删除 src/runtime_ls src/memory_ls src/platout_ls src/platgen
+#   （运行时归 BaseLibrary，平台库/基础库各自工程，已在 BaseLibrary 的 lslib 里）。
+#   随之删除依赖它们的旧目标（runtime / platform-* / memory-test / runtime-ls-*）。
 #
-# ★ 本 Makefile 只引用本目录内文件，禁止触碰外部路径。
-#   自举侧（src/main_ls/）构建由 scripts/bootstrap_self.sh 负责，不归本 Makefile 管。
-
-OUT     := build
-SRC     := src
-RT_SRC  := $(SRC)/runtime_ls
-MEM_SRC := $(SRC)/memory_ls
-PLAT_SRC := $(SRC)/platform
-PLAT_ASM := $(SRC)/platform_asm
-RT_DIR  := runtime
-
-# 自举起点（本目录，不入库）
-BOOTSTRAP := ./unkC
-
-# bin3 三层产物
-BIN3_LSC  := $(OUT)/unkC
-BIN3_LSC2 := $(OUT)/unkC2
-BIN3_LSC3 := $(OUT)/unkC3
-
-# self 中间产物
-SELF_NEW  := $(OUT)/unkC_new
-SELF_NEW2 := $(OUT)/unkC_new2
-SELF_NEW3 := $(OUT)/unkC_new3
-
-DEPLOY := unkC3
-
-# runtime 模块：7 个无名语言 .ls + 2 个纯汇编 + platform.o
-LS_RT_MODULES := mem string args arena print file process
-RT_S_MODULES  := start syscall
-
-RT_OBJ := $(addprefix $(RT_DIR)/,$(addsuffix .o,$(LS_RT_MODULES) $(RT_S_MODULES))) \
-          $(RT_DIR)/platform.o
-
-MEMORY_ASM := $(MEM_SRC)/mem_slot_x86_64_macos.s
-
-PLATFORM_LS  := $(PLAT_SRC)/ls_platform.ls $(PLAT_SRC)/ls_platform_x86_64_macos.ls
-PLATFORM_ASM := $(PLAT_ASM)/ls_platform_syscall_x86_64_macos.s \
-                $(PLAT_ASM)/ls_platform_mmap_x86_64_macos.s \
-                $(PLAT_ASM)/ls_platform_io_x86_64_macos.s
-
-CC      ?= clang
-ASFLAGS ?= -c -arch x86_64
-
-.PHONY: unkC lsc self bin3 clean test test-h1
-
-# ------------------------------------------------------------------
-# 平台层 → runtime/platform.o（syscall/mmap 本体在 .s，必须 ld -r 合并）
-# ------------------------------------------------------------------
-$(RT_DIR)/platform.o: $(PLATFORM_LS) $(PLATFORM_ASM) $(BOOTSTRAP)
-	@echo "  LS   $(PLAT_SRC)/ls_platform_x86_64_macos.ls → $@"
-	@mkdir -p $(OUT)/plat $(RT_DIR)
-	@cp $(PLAT_SRC)/ls_platform.ls $(OUT)/plat/ls_platform.ls
-	@cp $(PLAT_SRC)/ls_platform_x86_64_macos.ls $(OUT)/plat/ls_platform_x86_64_macos.ls
-	@$(BOOTSTRAP) $(OUT)/plat/ls_platform_x86_64_macos.ls -c -o $(OUT)/plat/platform.o
-	@clang -c $(PLAT_ASM)/ls_platform_syscall_x86_64_macos.s -o $(OUT)/plat/syscall.o
-	@clang -c $(PLAT_ASM)/ls_platform_mmap_x86_64_macos.s -o $(OUT)/plat/mmap.o
-	@ld -r $(OUT)/plat/platform.o $(OUT)/plat/syscall.o $(OUT)/plat/mmap.o -o $@
-
-# runtime/*.s → runtime/*.o（只能留汇编的模块）
-$(RT_DIR)/%.o: $(RT_DIR)/%.s
-	@mkdir -p $(RT_DIR)
-	@echo "  AS   $< → $@"
-	@$(CC) $(ASFLAGS) -o $@ $<
-
-# runtime/<mod>.o ← src/runtime_ls/<mod>.ls
-# ★ 必须用静态模式规则显式绑定，否则上面 .s 规则会抢走 .ls 目标
-#   1. sed rt_ → ls_rt_（避免与 C 版 _ls_xxx 撞名）
-#   2. 平台层 .ls 软链进临时目录（无名语言 import 只找同目录）
-#   3. arena 特例：改 module 名 arena_core，并合并内存层状态槽 .s + 符号私有化
-$(addprefix $(RT_DIR)/,$(addsuffix .o,$(LS_RT_MODULES))): $(RT_DIR)/%.o: $(RT_SRC)/%.ls $(BOOTSTRAP)
-	@echo "  LS   $< → $@"
-	@mkdir -p $(OUT)/ls_rt $(RT_DIR)
-	@sed -E -e 's/(^|[^a-zA-Z0-9_])rt_/\1ls_rt_/g' $< > $(OUT)/ls_rt/$*.ls
-	@ln -sf "$(abspath $(PLAT_SRC))/ls_platform.ls" $(OUT)/ls_rt/ls_platform.ls
-	@ln -sf "$(abspath $(PLAT_SRC))/ls_platform_x86_64_macos.ls" $(OUT)/ls_rt/ls_platform_x86_64_macos.ls
-	@if [ "$*" = "arena" ]; then \
-		for m in mem_ptr mem_slot mem_hdr mem_chunk; do \
-			ln -sf "$(abspath $(MEM_SRC))/$$m.ls" $(OUT)/ls_rt/$$m.ls; \
-		done; \
-		sed -e 's/^module arena;/module arena_core;/' "$(MEM_SRC)/arena.ls" > $(OUT)/ls_rt/arena_core.ls; \
-		sed -e 's/^import arena;/import arena_core;/' "$(MEM_SRC)/mem_realloc.ls" > $(OUT)/ls_rt/mem_realloc.ls; \
-		sed -i '' -e 's/^import arena;/import arena_core;/' $(OUT)/ls_rt/arena.ls; \
-	fi
-	@$(BOOTSTRAP) $(OUT)/ls_rt/$*.ls -c -o $(OUT)/ls_rt/$*.o
-	@LS_RT_TMP="$(abspath $(OUT)/ls_rt)" sh scripts/ls_rt_alias.sh $* $(OUT)/ls_rt/$*.o $@
-	@if [ "$*" = "arena" ] && [ -z "$(MEMORY_NO_EMBED)" ]; then \
-		clang -c $(MEMORY_ASM) -o $(OUT)/ls_rt/arena_slot.o && \
-		hide=""; \
-		for sym in $$(nm -g $(OUT)/ls_rt/arena.o | grep " T " | awk '{print $$3}' | grep -E "^_(mp|ms|mh|mc|ar|mr)_" | grep -vE "^_ms_(slot_base|layer_bytes)$$"); do \
-			hide="$$hide -unexported_symbol $$sym"; \
-		done; \
-		ld -r -o $(OUT)/ls_rt/arena_mem.o $(OUT)/ls_rt/arena_slot.o $(OUT)/ls_rt/arena.o $$hide && \
-		ld -r -o $@ $(OUT)/ls_rt/arena_mem.o $(OUT)/ls_rt/arena_extra.o && \
-		echo "      + 内存层状态槽 + $$(echo $$hide | wc -w | tr -d ' ') 个符号私有化"; \
-	fi
-
-# ------------------------------------------------------------------
-# unkC：检查自举起点存在（不编译）
-# lsc 保留为旧名别名，行为相同
-# ------------------------------------------------------------------
-unkC lsc:
-	@test -x "$(BOOTSTRAP)" || { \
-		echo "error: 缺自举起点 $(BOOTSTRAP)"; \
-		echo "       首次须从 git 恢复或重建，见 docs/BOOTSTRAP.md"; \
-		exit 1; }
-	@echo "  OK   $(BOOTSTRAP) 存在（$$(ls -l $(BOOTSTRAP) | awk '{print $$5}') 字节）"
-
-# ------------------------------------------------------------------
-# self：生产侧自洽
-#   ./unkC 编 main.ls  → unkC_new
-#   unkC_new 编 main.ls → unkC_new2
-#   cmp(unkC_new, unkC_new2) PASS → 覆盖 ./unkC = unkC_new2
-#   FAIL → 保留旧 ./unkC，报错退出
+# 编译器由随工程携带的预编译产物提供：
+#   GCC_ls_bin —— C 侧编译器（官方对拍基准 + 编「第 0 层」）
 #
-# ★ 不依赖 $(RT_OBJ)：self 只编 main.ls 本身，不链接 runtime。
-#   若依赖 $(RT_OBJ)，而 platform.o 又依赖 $(BOOTSTRAP)，
-#   覆盖 unkC 的 mtime 会触发 8 个 .o 全量重建（实测产物稳定但纯浪费时间）。
-# ------------------------------------------------------------------
-self: unkC
-	@test -f "$(SRC)/main.ls" || { echo "error: 缺 $(SRC)/main.ls"; exit 1; }
-	@mkdir -p $(OUT)
-	@rm -f $(SELF_NEW) $(SELF_NEW2) $(SELF_NEW3)
-	@echo "=== self 第 1 层：$(BOOTSTRAP) → $(SELF_NEW) ==="
-	@if ! $(BOOTSTRAP) "$(SRC)/main.ls" -o $(SELF_NEW) 2>&1 | grep -E 'error:|FAILED'; then :; \
-	 else echo "  ❌ 第 1 层失败"; exit 1; fi
-	@test -f $(SELF_NEW) || { echo "  ❌ 第 1 层未产出"; exit 1; }
-	@echo "=== self 第 2 层：$(SELF_NEW) → $(SELF_NEW2) ==="
-	@if ! $(SELF_NEW) "$(SRC)/main.ls" -o $(SELF_NEW2) 2>&1 | grep -E 'error:|FAILED'; then :; \
-	 else echo "  ❌ 第 2 层失败"; exit 1; fi
-	@test -f $(SELF_NEW2) || { echo "  ❌ 第 2 层未产出"; exit 1; }
-	@echo "=== self 第 3 层：$(SELF_NEW2) → $(SELF_NEW3) ==="
-	@if ! $(SELF_NEW2) "$(SRC)/main.ls" -o $(SELF_NEW3) 2>&1 | grep -E 'error:|FAILED'; then :; \
-	 else echo "  ❌ 第 3 层失败"; exit 1; fi
-	@test -f $(SELF_NEW3) || { echo "  ❌ 第 3 层未产出"; exit 1; }
-	@echo "=== 验证第 2/3 层等价（第 1 层是旧起点编的，不比 1/2）==="
-	@ls -la $(SELF_NEW) $(SELF_NEW2) $(SELF_NEW3)
-	@bash scripts/cmp_exe_ignore_uuid.sh $(SELF_NEW2) $(SELF_NEW3)
-	@echo "=== 覆盖：$(SELF_NEW2) → $(BOOTSTRAP) ==="
-	@cp $(SELF_NEW2) $(BOOTSTRAP)
-	@chmod 700 $(BOOTSTRAP)
-	@echo "  ✅ self 完成 → $(BOOTSTRAP)（$$(ls -l $(BOOTSTRAP) | awk '{print $$5}') 字节）"
+# 链接一律走 BaseLibrary 的 lslib：
+#   libls_baselib.lslib  libls_platform.lslib
+#
+# 注意：Makefile 命令必须用 Tab 缩进，不是空格。
 
-# ------------------------------------------------------------------
-# bin3：发布产物（3 层 + cmp(p2,p3) + 部署）
-# ------------------------------------------------------------------
-bin3: unkC $(RT_OBJ)
-	@test -f "$(SRC)/main.ls" || { echo "error: 缺 $(SRC)/main.ls"; exit 1; }
-	@mkdir -p $(OUT)
-	@rm -f $(BIN3_LSC) $(BIN3_LSC2) $(BIN3_LSC3) $(DEPLOY)
-	@echo "=== 自举第 1 层：$(BOOTSTRAP) → $(BIN3_LSC) ==="
-	@if ! $(BOOTSTRAP) "$(SRC)/main.ls" -o $(BIN3_LSC) 2>&1 | grep -E 'error:|FAILED'; then :; \
-	 else echo "  ❌ 第 1 层失败"; exit 1; fi
-	@test -f $(BIN3_LSC) || { echo "  ❌ 第 1 层未产出"; exit 1; }
-	@echo "=== 自举第 2 层：$(BIN3_LSC) → $(BIN3_LSC2) ==="
-	@if ! $(BIN3_LSC) "$(SRC)/main.ls" -o $(BIN3_LSC2) 2>&1 | grep -E 'error:|FAILED'; then :; \
-	 else echo "  ❌ 第 2 层失败"; exit 1; fi
-	@test -f $(BIN3_LSC2) || { echo "  ❌ 第 2 层未产出"; exit 1; }
-	@echo "=== 自举第 3 层：$(BIN3_LSC2) → $(BIN3_LSC3) ==="
-	@if ! $(BIN3_LSC2) "$(SRC)/main.ls" -o $(BIN3_LSC3) 2>&1 | grep -E 'error:|FAILED'; then :; \
-	 else echo "  ❌ 第 3 层失败"; exit 1; fi
-	@test -f $(BIN3_LSC3) || { echo "  ❌ 第 3 层未产出"; exit 1; }
-	@echo "=== 验证第 2/3 层等价 ==="
-	@ls -la $(BIN3_LSC) $(BIN3_LSC2) $(BIN3_LSC3)
-	@bash scripts/cmp_exe_ignore_uuid.sh $(BIN3_LSC2) $(BIN3_LSC3)
-	@echo "=== 部署：$(BIN3_LSC3) → $(DEPLOY) ==="
-	@cp $(BIN3_LSC3) $(DEPLOY)
-	@chmod 700 $(DEPLOY)
-	@echo "  ✅ 自举 3 层完成 → $(DEPLOY)（$$(ls -l $(DEPLOY) | awk '{print $$5}') 字节）"
+TARGET   := GCC_ls_bin
+BASELIB  := /Users/zihua/Desktop/LianShan_BaseLibrary
 
+# ============================================================
+# 默认目标
+# ============================================================
+
+.PHONY: all
+all: check-compilers
+
+# ============================================================
+# 编译器（预编译产物）
+# ============================================================
+
+$(TARGET):
+	@test -x $@ || { \
+		echo "错误：$@ 不存在。本工程不含 C 源码，无法重建 GCC_ls_bin；"; \
+		echo "      请从 LianShan_GCC/GCC_ls_bin 拷一份过来。"; \
+		exit 1; \
+	}
+
+.PHONY: check-compilers
+check-compilers:
+	@if [ -x $(TARGET) ]; then echo "  OK   $(TARGET)"; \
+	else echo "  缺   $(TARGET)"; \
+		echo "错误：缺少预编译产物 $(TARGET)"; exit 1; fi
+
+# ============================================================
+# 清理
+# ============================================================
+
+.PHONY: clean
 clean:
-	@rm -rf $(OUT) $(RT_DIR)/*.o $(DEPLOY)
+	rm -rf build
+	rm -f a.out a.s a.o
 
-# ------------------------------------------------------------------
-# test：回归套件（用已部署的 ./unkC3 跑）
-#   - run_case   生产侧用例
-#   - smoke      冒烟
-#   - h1_compat  h1 下标折叠兼容层锁（含 mutation 自检）
-#   - tok_align  跨侧 TokenKind 对拍
-#   - fail_matrix 报错矩阵（含既有 d03 待办）
-# ------------------------------------------------------------------
-test: test-h1
-	@echo "=== run_case ==="
-	@LSC="$(abspath $(DEPLOY))" bash tests/run_case.sh
-	@echo "=== smoke ==="
-	@LSC="$(abspath $(DEPLOY))" bash tests/smoke.sh
-	@echo "=== tok_align ==="
-	@bash tests/tok_align/check_tok_align.sh
-	@echo "=== fail_matrix ==="
-	@LSC="$(abspath $(DEPLOY))" bash tests/fail_matrix/run_matrix.sh || true
+# ============================================================
+# 枚举同步校验（C 头文件 vs .ls enum 声明）
+# ============================================================
 
-test-h1:
-	@echo "=== h1_compat ==="
-	@LSC="$(abspath $(DEPLOY))" bash tests/h1_compat/run.sh
+.PHONY: check-enum-sync
+check-enum-sync:
+	@python3 scripts/check_enum_sync.py
+
+.PHONY: check-soa-sync
+check-soa-sync:
+	@python3 scripts/check_soa_sync.py
+
+
+# ============================================================
+# 自举 lexer（纯库，被上层 import，不带 main）
+# 入口：build/lexer_ls/entry.ls 临时生成，转调 lexer_run
+# ============================================================
+
+LEXER_LS := src/lexer.ls
+LEXER_BIN := build/lexer_ls/lexer_ls_bin
+
+.PHONY: lexer-ls
+lexer-ls: $(TARGET)
+	@echo "=== 编译自举 lexer（纯库 lexer.ls + build/ 临时入口）==="
+	@mkdir -p build/lexer_ls
+	@printf 'module lexer_entry;\nimport lexer;\nopen ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv{ return lexer_run:argc,argv:argv; }\n' > build/lexer_ls/entry.ls
+	./$(TARGET) build/lexer_ls/entry.ls --module-dir src -c -o build/lexer_ls/lexer_ls.o
+	clang -o $(LEXER_BIN) -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 \
+	  -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \
+	  $(BASELIB)/runtime/ctors_begin.o build/lexer_ls/lexer_ls.o $(BASELIB)/runtime/start.o \
+	  libls_baselib.lslib libls_platform.lslib -Wl,-rpath,$(PWD) -Wl,-rpath,$(BASELIB) \
+	  $(BASELIB)/runtime/ctors_end.o
+	@echo "  → $(LEXER_BIN)"
+
+.PHONY: lexer-ls-diff
+lexer-ls-diff: lexer-ls
+	@CODEGEN_BIN=$(abspath $(LEXER_BIN)) bash tests/lexer_ls/run_diff.sh
+
+.PHONY: lexer-ls-test
+lexer-ls-test: lexer-ls
+	@echo "=== 运行自举 lexer ==="
+	$(LEXER_BIN)
+
+
+# ============================================================
+# 自举 parser（纯库）
+# ============================================================
+
+PARSER_LS := src/parser.ls
+PARSER_BIN := build/parser_ls/parser_ls_bin
+
+.PHONY: parser-ls
+parser-ls: $(TARGET)
+	@echo "=== 编译自举 parser（纯库 parser.ls + build/ 临时入口）==="
+	@mkdir -p build/parser_ls
+	@printf 'module parser_entry;\nimport parser;\nopen ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv{ return parser_run:argc,argv:argv; }\n' > build/parser_ls/entry.ls
+	./$(TARGET) build/parser_ls/entry.ls --module-dir src -c -o build/parser_ls/parser_ls.o
+	clang -o $(PARSER_BIN) -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 \
+	  -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \
+	  $(BASELIB)/runtime/ctors_begin.o build/parser_ls/parser_ls.o $(BASELIB)/runtime/start.o \
+	  libls_baselib.lslib libls_platform.lslib -Wl,-rpath,$(PWD) -Wl,-rpath,$(BASELIB) \
+	  $(BASELIB)/runtime/ctors_end.o
+	@echo "  → $(PARSER_BIN)"
+
+.PHONY: parser-ls-diff
+parser-ls-diff: parser-ls
+	@PARSER_BIN=$(abspath $(PARSER_BIN)) bash tests/parser_ls/run_diff.sh
+
+.PHONY: parser-ls-self
+parser-ls-self: parser-ls
+	@PARSER_BIN=$(abspath $(PARSER_BIN)) bash tests/parser_ls/run_self.sh
+
+
+# ============================================================
+# 自举 sema（纯库）
+# ============================================================
+
+SEMA_LS := src/sema.ls
+SEMA_BIN := build/sema_ls/sema_ls_bin
+
+.PHONY: sema-ls
+sema-ls: $(TARGET)
+	@echo "=== 编译自举 sema（纯库 sema.ls + build/ 临时入口）==="
+	@mkdir -p build/sema_ls
+	@printf 'module sema_entry;\nimport sema;\nopen ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv{ return sema_run:argc,argv:argv; }\n' > build/sema_ls/entry.ls
+	./$(TARGET) build/sema_ls/entry.ls --module-dir src -c -o build/sema_ls/sema_ls.o
+	clang -o $(SEMA_BIN) -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 \
+	  -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \
+	  $(BASELIB)/runtime/ctors_begin.o build/sema_ls/sema_ls.o $(BASELIB)/runtime/start.o \
+	  libls_baselib.lslib libls_platform.lslib -Wl,-rpath,$(PWD) -Wl,-rpath,$(BASELIB) \
+	  $(BASELIB)/runtime/ctors_end.o
+	@echo "  → $(SEMA_BIN)"
+
+.PHONY: sema-ls-diff
+sema-ls-diff: sema-ls
+	@SEMA_BIN=$(abspath $(SEMA_BIN)) bash tests/sema_ls/run_diff.sh
+
+
+# ============================================================
+# 自举 ir（纯库）
+# ============================================================
+
+IR_LS := src/ir.ls
+IR_BIN := build/ir_ls/ir_ls_bin
+
+.PHONY: ir-ls
+ir-ls: $(TARGET)
+	@echo "=== 编译自举 ir（纯库 ir.ls + build/ 临时入口）==="
+	@mkdir -p build/ir_ls
+	@printf 'module ir_entry;\nimport ir;\nopen ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv{ return ir_run:argc,argv:argv; }\n' > build/ir_ls/entry.ls
+	./$(TARGET) build/ir_ls/entry.ls --module-dir src -c -o build/ir_ls/ir_ls.o
+	clang -o $(IR_BIN) -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 \
+	  -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \
+	  $(BASELIB)/runtime/ctors_begin.o build/ir_ls/ir_ls.o $(BASELIB)/runtime/start.o \
+	  libls_baselib.lslib libls_platform.lslib -Wl,-rpath,$(PWD) -Wl,-rpath,$(BASELIB) \
+	  $(BASELIB)/runtime/ctors_end.o
+	@echo "  → $(IR_BIN)"
+
+.PHONY: ir-ls-diff
+ir-ls-diff: ir-ls
+	@bash tests/ir_ls/run_diff.sh
+
+
+# ============================================================
+# 自举 codegen（纯库 codegen.ls，import ir/sema/parser/...）
+# 入口：build/codegen_ls/entry.ls 临时生成，转调 codegen_run
+# ============================================================
+
+CODEGEN_LS := src/codegen.ls
+CODEGEN_BIN := build/codegen_ls/codegen_ls_bin
+
+.PHONY: codegen-ls
+codegen-ls: $(TARGET)
+	@echo "=== 编译自举 codegen（纯库 codegen.ls + build/ 临时入口）==="
+	@mkdir -p build/codegen_ls
+	@printf 'module codegen_entry;\nimport codegen;\nopen ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv{ return codegen_run:argc,argv:argv; }\n' > build/codegen_ls/entry.ls
+	./$(TARGET) build/codegen_ls/entry.ls \
+	  --module-dir src \
+	  -c -o build/codegen_ls/codegen_ls.o
+	clang -o $(CODEGEN_BIN) -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 \
+	  -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \
+	  $(BASELIB)/runtime/ctors_begin.o build/codegen_ls/codegen_ls.o $(BASELIB)/runtime/start.o \
+	  libls_baselib.lslib libls_platform.lslib -Wl,-rpath,$(PWD) -Wl,-rpath,$(BASELIB) \
+	  $(BASELIB)/runtime/ctors_end.o
+	@echo "  → $(CODEGEN_BIN)"
+
+# 单文件：make codegen-ls-diff FILE=tests/e2e/001_return.ls
+.PHONY: codegen-ls-diff
+codegen-ls-diff: codegen-ls
+	@if [ -z "$(FILE)" ]; then \
+		echo "❌ 必须显式指定单个文件，例如："; \
+		echo "   make codegen-ls-diff FILE=tests/e2e/001_return.ls"; \
+		exit 2; \
+	fi
+	@CODEGEN_BIN=$(abspath $(CODEGEN_BIN)) bash tests/codegen_ls/run_diff.sh $(FILE)
+
+# 逐个跑 tests/codegen_ls/cases/*.ls
+.PHONY: codegen-ls-diff-all
+codegen-ls-diff-all: codegen-ls
+	@CODEGEN_BIN=$(abspath $(CODEGEN_BIN)) bash tests/codegen_ls/run_diff.sh --list
+
+
+# ============================================================
+# 各层对照总入口
+# ============================================================
+
+.PHONY: layers-check
+layers-check: check-enum-sync check-soa-sync lexer-ls-diff parser-ls-diff sema-ls-diff ir-ls-diff codegen-ls-diff-all

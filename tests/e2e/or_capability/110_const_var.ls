@@ -1,0 +1,20 @@
+// tests/e2e/or_capability/110_const_var.ls
+// 目的：open const 参与判断
+// 预期输出：1
+
+module main;
+
+extern ls_bit64 ls_print_int(ls_bit64 x);
+extern ls_bit64 ls_print_str(ls_bit64 p, ls_bit64 n);
+
+open const ls_bit64 K = 5;
+
+ls_bit64 run() {
+    or (K == 5) { ls_print_int(1); };
+    return 0;
+}
+
+ls_bit64 main() {
+    run();
+    return 0;
+}

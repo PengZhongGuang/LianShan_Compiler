@@ -1,9 +1,12 @@
 # unknown_Compiler（连山编译器 · 生产版）
 
-连山（LianShan / 「无名语言」）编译器的**生产版**：用自举产物 `unkC3` 把
-`src/main.ls` 编译成 macOS x86_64 可执行文件。本目录是「拆除脚手架后」的最终形态。
+连山（LianShan / 「无名语言」）编译器的**生产版**。
 
-> 发布前工作清单已全部完成（2026-12-05）。当前未完成项见 `docs/技术债.md`。
+> **2026-12-11 重大变更**：本目录的 `src/` 已**原封不动复制自「自举版」
+> `LianShan_self_bootstrap`** —— 即已完成、最新的自举版架构与全部功能。
+> 生产版与自举版现在是同一份源码/同一套构链，仅作为发布载体独立存在。
+> 旧的单文件生产版 `src/main.ls`（17533 行）已归档为 `src_old_prod_20261211/`，
+> 旧 Makefile / scripts / tests 同样归档为 `*_old_prod_20261211`。
 
 ---
 
@@ -11,137 +14,72 @@
 
 - **语言：** 连山（无名语言）。关键字带 `bitGroup`（结构体）/ `bitSort`（枚举）/
   `bitNickName`（类型别名），无 `for`（用四段式 `loop`）、无 `if`（用 `or (...){}`）。
-- **编译器：** 单文件 `src/main.ls`（约 17500 行），实现词法→语法→语义→IR→x86_64 代码生成全链路。
+- **编译器：** 模块化多层架构（见下），实现词法→语法→语义→IR→x86_64 代码生成全链路。
 - **自举：** 编译器用自己编译自己，三层收敛后二进制稳定。
-- **平台：** 目标 **macOS x86_64**（平台差异收口在 `src/platform/`，目前仅此一套实现）。
+- **平台：** 目标 **macOS x86_64**（运行时/平台收口在 `LianShan_BaseLibrary` 的 lslib）。
 - **语言名：** 模块名 `main_ls`，CLI 名 `lsc`。
 
-### 目录
+## 2. 目录结构
 
-| 路径 | 内容 |
-|---|---|
-| `src/main.ls` | ★ 编译器主文件（生产版真身） |
-| `src/main_zj.ls` | 历史快照，**勿改勿用**（保留参考） |
-| `src/runtime_ls/` | 运行时模块（mem/string/args/arena/print/file/process） |
-| `src/memory_ls/` | 内存层（arena 分配器 + 槽位汇编） |
-| `src/platform/` | 平台门面 `ls_platform.ls` + x86_64 macOS 实现 |
-| `src/platform_asm/` | 系统调用 / mmap / io 汇编桥接 |
-| `tests/` | 回归套件（见 §4） |
-| `docs/` | 技术债（未完成项）、核实对照等 |
-| `unkC` | 自举起点（L2，引导器，不入库时从 git 恢复） |
-| `unkC3` | ★ 发布产物（L3 自举产物，部署到用户） |
-| `build/` | 构建中间产物 |
+```
+src/
+├── lexer.ls          0 层：词法
+├── parser.ls         1 层：语法
+├── sema.ls           2 层：语义
+├── ir.ls             3 层：中间表示
+├── codegen.ls        4 层：x86_64 代码生成
+├── ast_def.ls        AST 定义（各层共享）
+├── main.ls           驱动入口（纯 driver，import 各层）
+├── util_pure.ls      纯函数工具库
+├── util_alloc_t.ls   TRANSIENT 分配工具库
+└── util_alloc_p.ls   PERSISTENT 分配工具库
 
----
-
-## 2. 构建
-
-内部一律用相对路径，**必须 cd 进本目录执行**。
-
-```bash
-cd unknown_Compiler
-
-# 检查自举起点存在
-make unkC
-
-# 自洽校验：unkC 编 main.ls 三层，cmp(2,3) 通过后覆盖 ./unkC
-make self
-
-# 发布产物：三层自举 + cmp(p2,p3) + 部署 unkC3
-make bin3
-
-# 全量回归
-make test          # run_case + smoke + h1_compat + tok_align + fail_matrix
-make test-h1       # 只跑 h1 兼容层锁
+libls_baselib.lslib     基础库（来自 LianShan_BaseLibrary）
+libls_platform.lslib    平台库（来自 LianShan_BaseLibrary）
+GCC_ls_bin              C 侧编译器（第 0 层引导 + 对拍基准）
+main_ls_bin / 2 / 3     自举三层产物（size 分别 1392008 / 1344136 / 1344184）
+include/lianshan.h      平台头
+tests/                  各层对拍 + e2e 用例
+scripts/                对拍/同步检查脚本
 ```
 
-- `unkC`（起点）缺失时须从 git 恢复或重建（见 `docs/`）。
-- 三层自举产物除 `LC_UUID` 外应字节一致（`scripts/cmp_exe_ignore_uuid.sh`）。
+## 3. 构建
 
-### 用法
+每层均可独立编译，链接一律走 BaseLibrary 的两个 lslib：
 
 ```bash
-./unkC3 input.ls -o output        # 编译
-./unkC3 input.ls -S               # 只产汇编
-./unkC3 input.ls --dump-ir        # 打印 IR
-./unkC3 input.ls --dump-ast       # 打印 AST
+make lexer-ls        # 编 0 层
+make parser-ls       # 编 1 层
+make sema-ls         # 编 2 层
+make ir-ls           # 编 3 层
+make codegen-ls      # 编 4 层
+make layers-check    # 全层对拍（enum 同步 + 各层 diff）
 ```
 
----
+三层自举收敛（`-c` + clang 手动链接，因 `-o` 直链受 runtime 硬编码影响）：
 
-## 3. Known Limitations
+```bash
+BL=/Users/zihua/Desktop/LianShan_BaseLibrary
+# L1：C 版编 src/main.ls → lsc1
+./GCC_ls_bin src/main.ls --module-dir src -c -o L1.o
+clang -o lsc1 ... L1.o libls_baselib.lslib libls_platform.lslib ...
+# L2、L3 同理用上一层产物编 src/main.ls
+```
 
-> 标注 ✅ 的条目在 2026-12-05 已修复，列出仅为对照；未标注的是**当前仍存在**的限制。
+## 4. 预编译产物（已随工程携带）
 
-### 3.1 语言能力限制（当前仍存在）
+| 文件 | 尺寸 | 来源 |
+|------|------|------|
+| GCC_ls_bin   | 520600  | C 侧编译器（编第 0 层） |
+| main_ls_bin  | 1392008 | C 版编 src/main.ls（L1） |
+| main_ls_bin2 | 1344136 | L1 编 src/main.ls（L2） |
+| main_ls_bin3 | 1344184 | L2 编 src/main.ls（L3，最终） |
 
-- **平台单一：** 仅 **macOS x86_64**。aarch64 / Linux 未提供实现（平台层已留门面，无落地）。
-- **无空块 `{}`：** 空函数体 / 空块报错（`无名语言不支持空块`）。
-- **结构体字段不支持动态数组：** 只能用定长 `[N]`，`[]` 报错。
-- **枚举非连续值：** 非常量表达式（如 `1 << 4`）作枚举值暂不支持，vval 沿默认递增。
-- **无 `static` / `inline`：** 声明默认私有、函数默认内联；显式写 `static`/`inline` **报错**
-  （公有请用 `open`）。
-- **指针形参当循环变量会崩：** 用参数当 `for`/`loop` 循环变量会解析崩溃（MEMORY 铁律）。
-- **函数参数 ≤ 11 个：** 超过静默丢参（实参 >6 走栈，拆成少量参数更稳）。
-- **模块级变量对 import 方不可见：** 不能用 `foo.g_var`，多返回值须传输出缓冲指针。
-- **`&arr[0]` 不支持：** 要指针用 `ls_alloc()` 或简单变量 `&x`。
+## 5. 归档（历史生产版快照）
 
-### 3.2 已修复（2026-12-05，列此作对照）
+- `src_old_prod_20261211/`：旧单文件 `main.ls`（17533 行）+ memory_ls/platform/runtime_ls
+- `Makefile_prod_old_20261211`：旧 Makefile
+- `scripts_old_prod_20261211/`、`tests_old_prod_20261211/`：旧脚本/测试
+- `README_selfbootstrap.md`、`AGENTS_selfbootstrap.md`：自举版原文档（对照参考）
 
-- ✅ **BUILD_ERR 哨兵迁移：** `BUILD_ERR`→`IR_SLOT_NONE`（27 处纯改名）+ `ir_module_*` 补 status；
-  `VAR_NOT_FOUND` 当前 0 处。（清单任务 1）
-- ✅ **TOK_AT 跨侧错位：** 生产版枚举已对齐 C 侧 / 自举解析侧，`TOK_AT=38` / `TOK_COLON=37` /
-  `TOK_KIND_COUNT=73`；`tests/tok_align/` 跨侧对拍锁定。（清单任务 2）
-- ✅ **ls_bit64 无符号比较隐患：** 比较语义本身正确（无符号走 `setb/seta`）；
-  真隐患是「`0-1` 错误哨兵 + 无符号变量 + `x<0` 判断」三件套恒假漏检，已修 5 处改
-  `ls_bit64_symbol`。（清单任务 3）
-- ✅ **h1 下标折叠兼容层：** `tests/h1_compat/` 回归锁 + mutation 自检
-  （当前折叠不复现，兼容层为对冲；h1 换代前须全绿）。（清单任务 4）
-- ✅ **数组下标读写误报澄清：** P0-1「指针形参/`&数组` 下标不一致」实为退出码截断假象
-  （333 & 0xFF = 77），printf 打完整值三侧全对。**教训：退出码 ≠ 完整值。**
-
-### 3.3 已知缺陷 / 待办（当前仍存在）
-
-- **ENSURE 违约守卫未生效（`d03_ensure_violate`）：**
-  `ENSURE:(r >= 0) ... r = 0 - 10;` 违约时期望 `exit(1)` 打印 contract violation，
-  实际 `exit(0)`（守卫未触发）。fail_matrix 唯一 FAIL，等语义裁决。
-- **浮点后端：** 整数↔浮点提升须显式 I2F（混算 `3.14 * 10` 不提升会算出垃圾）；
-  `float_cast` 相关路径覆盖度有限。
-- **标签形参 / 双份形参覆盖度：** 双份形参语法
-  （`f:(T)a,...`）+ `ENSURE:`/`REQUIRE:` 契约仍在补全运行期守卫，边界用例覆盖不全。
-- **全局数组下标赋值：** 部分历史路径曾报 `IB_ERR_BUILD_SUBSCRIPT`（已绕开，边界待补回归）。
-- **死字段：** 结构体存在声明+初始化但从不读取的死字段（未清理，后做）。
-
-### 3.4 自举层能力边界
-
-- 自举版不支持「结构体定义在模块 A、访问字段的函数在模块 B」→ `IB_ERR_BUILD_ADDR`。
-  （C 版支持，三侧差异，C 领先。）
-- 自举版 parser/sema/ir/codegen 各层模块互不 import，结构体+函数须本模块自洽。
-
----
-
-## 4. 测试
-
-| 套件 | 入口 | 基线 |
-|---|---|---|
-| 生产侧用例 | `bash tests/run_case.sh` | 13 / 0 |
-| 冒烟 | `bash tests/smoke.sh` | 14 / 0 |
-| h1 兼容层 | `bash tests/h1_compat/run.sh` | 3 / 0 + mutation PASS |
-| TokenKind 对拍 | `bash tests/tok_align/check_tok_align.sh` | PASS |
-| 报错矩阵 | `bash tests/fail_matrix/run_matrix.sh` | 47 / 1（仅 d03） |
-| 数组下标正法 | `tests/array_index_verify.ls` | 全对 |
-| 无符号哨兵 | `tests/unsigned_cmp_guard.ls` | 1 / 0 |
-
-**约定：** 凡「返回值 / 期望 > 255」的用例，**必须用 `ls_print_int` 打完整值比对 stdout**，
-不能靠进程退出码（退出码截断 8 位，会假通过/假失败）。
-
----
-
-## 5. 回归基线（2026-12-05）
-
-- 三层自举收敛：产物 1267960 字节，除 `LC_UUID` 外一致。
-- `run_case` 13/0 · `smoke` 14/0 · `tok_align` PASS · `h1_compat` 3/0 · `fail_matrix` 47/1。
-
----
-
-*Limitations 与 `docs/技术债.md`（仅保留未完成项）保持一致。*
+> 归档目录仅为审计与回滚保留，不参与当前构建；确认无误后可删除。
