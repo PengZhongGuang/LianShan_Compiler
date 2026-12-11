@@ -10145,6 +10145,7 @@ open bitGroup IrBuilder {
     ls_bit64 *gvar_sym_len;     // "__ls_g_" + name 的长度
     ls_bit64 *gvar_is_float;
     ls_bit64 *gvar_is_ptr;
+    ls_bit64 *gvar_bytes;       // 该全局变量在 .bss 占多少字节（数组=元素数×8；标量=8）
     ls_bit64 n_gvars;
     ls_bit64 cap_gvars;
 }
@@ -10549,6 +10550,7 @@ open IrBuilder * ir_builder_new:(ls_bit64)init_cap{
     ib.gvar_sym_len  = ls_alloc(gbytes);
     ib.gvar_is_float = ls_alloc(gbytes);
     ib.gvar_is_ptr   = ls_alloc(gbytes);
+    ib.gvar_bytes    = ls_alloc(gbytes);
     ib.n_gvars       = 0;
     ib.cap_gvars     = gcap;
 
@@ -10569,18 +10571,23 @@ open ls_bit64 gvar_sym_name:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,out:(
 }
 
 // 注册一个模块级变量，返回全局表索引；已存在则复用
-open ls_bit64 gvar_insert:(IrBuilder*)ib,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,is_float:(ls_bit64)is_float,is_ptr:(ls_bit64)is_ptr{
+open ls_bit64 gvar_insert:(IrBuilder*)ib,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,is_float:(ls_bit64)is_float,is_ptr:(ls_bit64)is_ptr,bytes:(ls_bit64)bytes{
     ls_bit64 *gnp[]  = ib.gvar_name_ptr;
     ls_bit64 *gnl[]  = ib.gvar_name_len;
     ls_bit64 *gsl[]  = ib.gvar_sym_len;
     ls_bit64 *gif[]  = ib.gvar_is_float;
     ls_bit64 *gip[]  = ib.gvar_is_ptr;
+    ls_bit64 *gby[]  = ib.gvar_bytes;
 
     // 已存在就直接复用（前向声明 / 重复扫描）
     ls_bit64 j = 0;
     loop (; j < ib.n_gvars ; ; ;) {
         or (gnl[j] == name_len) {
-            or (str_eq(gnp[j], name_len, name_ptr, name_len) == 1) { return j; };
+            or (str_eq(gnp[j], name_len, name_ptr, name_len) == 1) {
+                // 已登记：取更大的字节数（前向声明可能先记 8，真实数组声明覆盖）
+                or (bytes > gby[j]) { gby[j] = bytes; };
+                return j;
+            };
         };
         j = j + 1;
     };
@@ -10592,6 +10599,7 @@ open ls_bit64 gvar_insert:(IrBuilder*)ib,name_ptr:(ls_bit64)name_ptr,name_len:(l
     gsl[gid] = 7 + name_len;      // "__ls_g_" + name
     gif[gid] = is_float;
     gip[gid] = is_ptr;
+    gby[gid] = bytes;             // .bss 占字节数（已存在分支不覆盖，避免前向声明误设 8）
     ib.n_gvars = gid + 1;
     return gid;
 }
@@ -14084,6 +14092,10 @@ open ls_bit64_symbol build_module:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
             ls_bit64 gtype = get_ast_child1(p, decl);
             ls_bit64 g_is_float = 0;
             ls_bit64 g_is_ptr = 0;
+            // 计算该全局变量在 .bss 的字节数：数组=元素数×8，标量/指针=8
+            //   ★ 2026-12-11：原 codegen 一律 .zero 8，导致模块级数组只分 8 字节 →
+            //     g_gc_off[512] 之类越界写坏邻居全局（BUG2 根因）
+            ls_bit64 g_bytes = 8;
             or (gtype != 0 && get_ast_kind(p, gtype) == 29) {
                 ls_bit64 gt_ptr = get_ast_name_ptr(p, gtype);
                 ls_bit64_size gt_len = get_ast_name_len(p, gtype);
@@ -14095,6 +14107,9 @@ open ls_bit64_symbol build_module:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
                 };
                 ls_bit64 gfl = get_ast_flags(p, gtype);
                 or ((gfl & 15) > 0) { g_is_ptr = 1; };
+                // 数组：ast_get_array_size 给元素数（>0）；动态数组(-1)/非数组(0) 按标量 8
+                ls_bit64 g_asz = ast_get_array_size(p, gtype);
+                or (g_asz > 0) { g_bytes = g_asz * 8; };
             };
             ls_bit64 g_is_const = 0;
             or ((cfl & 1) == 1) { g_is_const = 1; };
@@ -14104,7 +14119,7 @@ open ls_bit64_symbol build_module:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
             };
             ls_bit64 g_init = get_ast_child2(p, decl);
             or (g_is_const == 0 || g_init == 0 || get_ast_kind(p, g_init) != 27) {
-                gvar_insert(ib, gn_ptr, gn_len, g_is_float, g_is_ptr);
+                gvar_insert(ib, gn_ptr, gn_len, g_is_float, g_is_ptr, g_bytes);
                 symtab_insert(ib.st, 1, gn_ptr, gn_len, decl, 0, 0, 0);
             };
         };
@@ -17433,6 +17448,7 @@ open ls_bit64 ls_codegen_all(Codegen *cg, IrBuilder *ib){
         cg_puts(cg, "    .p2align 3\n", 15);
         ls_bit64 *gnp[] = ib.gvar_name_ptr;
         ls_bit64 *gnl[] = ib.gvar_name_len;
+        ls_bit64 *gby[] = ib.gvar_bytes;
         ls_bit64 gi = 0;
         loop (; gi < ib.n_gvars ; ; ;) {
             ls_bit64 nm_ptr = gnp[gi];
@@ -17442,7 +17458,12 @@ open ls_bit64 ls_codegen_all(Codegen *cg, IrBuilder *ib){
             cg_puts(cg, "    ", 4);
             ls_print_str_fd(cg.out_fd, symb, sl2);
             cg_puts(cg, ":\n", 2);
-            cg_puts(cg, "    .zero 8\n", 12);
+            // 按变量真实字节数分配（数组=元素数×8；标量=8）。<8 兜底成 8。
+            ls_bit64 gb = gby[gi];
+            or (gb < 8) { gb = 8; };
+            cg_puts(cg, "    .zero ", 10);
+            ls_print_int_fd(cg.out_fd, gb);
+            cg_puts(cg, "\n", 1);
             gi = gi + 1;
         };
         // 切回 .text：否则函数体会被汇编进 __bss
@@ -18044,6 +18065,9 @@ ls_bit64 main_compile(ls_bit64 input, ls_bit64 input_len,
 
     // ===== v2.0 方案 A：语义检查（从 sema.ls 移植）=====
     //   走独立 SymTab（sema 侧不共享 IR 的符号表，避免互相污染）
+    // ★ 2026-12-11 BUG2：折叠主模块模块级 const 常量表达式（open const A=1+2 等
+    //   非字面量初值 → INT_LIT），对齐 ir_run 路径。必须在 sema/build 之前。
+    fold_module_consts(p, ast_id);
     or (dump_tokens == 1) { dump_tokens_all(p); };
     or (dump_ast == 1) {
         ls_emit_print_str("=== AST ===\n");
