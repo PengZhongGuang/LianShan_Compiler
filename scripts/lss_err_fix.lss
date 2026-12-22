@@ -1,0 +1,108 @@
+// ============================================================
+// lss_err_fix.lss —— LSS 编译报错行号 -1（套皮前言占 1 行）
+//   用法：./LSS scripts/lss_err_fix.lss <errfile>
+//   读 errfile，把每行里 "行 N:M" 的 N 减 1，输出到 stdout。
+//   与旧版 awk 脚本等价（scripts/lss_err_fix.awk）。
+// ============================================================
+ls_arena_init:67108864;
+
+ls_bit64 path = ls_argv_at:argv,i:1;
+ls_bit64 fd = ls_open:path,flags:0,mode:0;
+or (fd < 0) { return 0; };
+ls_bit64 fb = ls_alloc_p:1048576;
+ls_bit64 fn = ls_read:fd,buf:fb,len:1048576;
+ls_close:fd;
+or (fn < 0) { return 0; };
+ls_plat_store1:(fb + fn),v:0;
+
+ls_bit64 obuf = ls_alloc_p:2097152;
+ls_bit64 oi = 0;
+ls_bit64 linestart = 0;
+ls_bit64 i = 0;
+loop (; i <= fn ; ; ;) {
+    ls_bit64 ch = ls_plat_load1:(fb + i);
+    ls_bit64 eol = 0;
+    or (ch == 10) { eol = 1; };
+    or (i == fn) { eol = 1; };
+    or (eol == 1) {
+        // 本行 [linestart, i)
+        ls_bit64 ll = i - linestart;
+        ls_bit64 hit = 999999;
+        ls_bit64 k = 0;
+        loop (; k + 2 < ll ; ; ;) {
+            ls_bit64 c0 = ls_plat_load1:(fb + linestart + k);
+            ls_bit64 c1 = ls_plat_load1:(fb + linestart + k + 1);
+            ls_bit64 c2 = ls_plat_load1:(fb + linestart + k + 2);
+            ls_bit64 ck3 = ls_plat_load1:(fb + linestart + k + 3);
+            or (c0 == 232 && c1 == 161 && c2 == 140 && ck3 == 32) { hit = k; };
+            k = k + 1;
+        };
+        or (hit != 999999) {
+            ls_bit64 v = 0;
+            ls_bit64 i2 = hit + 3;
+            loop (; i2 < ll ; ; ;) {
+                ls_bit64 c3 = ls_plat_load1:(fb + linestart + i2);
+                or (c3 != 32) { loopStop; };
+                i2 = i2 + 1;
+            };
+            loop (; i2 < ll ; ; ;) {
+                ls_bit64 c4 = ls_plat_load1:(fb + linestart + i2);
+                or (c4 < 48) { loopStop; };
+                or (c4 > 57) { loopStop; };
+                v = v * 10 + (c4 - 48);
+                i2 = i2 + 1;
+            };
+            // 复制 [0, hit) 原样
+            ls_bit64 j = 0;
+            loop (; j < hit ; ; ;) {
+                ls_bit64 bj = ls_plat_load1:(fb + linestart + j);
+                ls_plat_store1:(obuf + oi),v:bj;
+                oi = oi + 1;
+                j = j + 1;
+            };
+            // 写 "行 "
+            ls_plat_store1:(obuf + oi),v:232; oi = oi + 1;
+            ls_plat_store1:(obuf + oi),v:161; oi = oi + 1;
+            ls_plat_store1:(obuf + oi),v:140; oi = oi + 1;
+            ls_plat_store1:(obuf + oi),v:32; oi = oi + 1;
+            // 写 v-1
+            ls_bit64 v2 = v - 1;
+            ls_bit64 db = ls_alloc_p:32;
+            ls_bit64 dn = itos:db,v2;
+            ls_bit64 dj = 0;
+            loop (; dj < dn ; ; ;) {
+                ls_bit64 bdj = ls_plat_load1:(db + dj);
+                ls_plat_store1:(obuf + oi),v:bdj;
+                oi = oi + 1;
+                dj = dj + 1;
+            };
+            // 余下 [i2, ll) 原样
+            ls_bit64 r2 = i2;
+            loop (; r2 < ll ; ; ;) {
+                ls_bit64 brj = ls_plat_load1:(fb + linestart + r2);
+                ls_plat_store1:(obuf + oi),v:brj;
+                oi = oi + 1;
+                r2 = r2 + 1;
+            };
+        };
+        or (hit == 999999) {
+            ls_bit64 j2 = 0;
+            loop (; j2 < ll ; ; ;) {
+                ls_bit64 bj2 = ls_plat_load1:(fb + linestart + j2);
+                ls_plat_store1:(obuf + oi),v:bj2;
+                oi = oi + 1;
+                j2 = j2 + 1;
+            };
+        };
+        // 行尾换行（最后一行 i==fn 时不加）
+        or (i < fn) {
+            ls_plat_store1:(obuf + oi),v:10;
+            oi = oi + 1;
+        };
+        linestart = i + 1;
+    };
+    i = i + 1;
+};
+ls_plat_store1:(obuf + oi),v:0;
+ls_print_str:obuf,len:oi;
+return 0;
