@@ -1,17 +1,12 @@
-// /Users/zihua/Desktop/LianShan_self_bootstrap/tests/e2e/ls_region.ls
 // 连山底层库 —— Region（内存区域）
 //
 // 对应 C 版：ls_libc_region.h
 //
 // Region = 连续内存块 + 元数据（data / cap / used / next）
 
-//
-// 语法说明：类似 Objective-C 的函数声明与实现，函数声明与实现没有 `+` 和 `-` 号，
-//           返回类型没有 `()` 括号。函数调用没有 `[]`。
-//
 module ls_region;
 
-extern ls_mem *ls_alloc (ls_bit64 n);
+extern ls_mem * ls_alloc:(ls_bit64)n;
 
 open bitGroup LS_Region {
     ls_bit64 data;   /* 数据块地址 */
@@ -21,8 +16,8 @@ open bitGroup LS_Region {
 }
 
 /* 创建 Region */
- open LS_Region *ls_region_create(ls_bit64 data,ls_bit64 cap){
-    ls_mem *mem = ls_alloc(32);   /* 4 个 ls_bit64 */
+ open LS_Region * ls_region_create:(ls_bit64)data,(ls_bit64)cap{
+    ls_mem *mem = ls_alloc:32;   /* 4 个 ls_bit64 */
 
     LS_Region *r = mem;   /* 4 个 ls_bit64 */
     r.data = data;
@@ -33,7 +28,7 @@ open bitGroup LS_Region {
 }
 
 /* 分配 n 字节（bump pointer） */
-open ls_bit64 ls_region_alloc(LS_Region *r,ls_bit64 n)
+open ls_bit64 ls_region_alloc:(LS_Region*)r,(ls_bit64)n
 // [v3.1 已废弃 EnterMust] 原消息：region cannot be NULL
 {
     or (r == 0) { return 0; };
@@ -47,7 +42,7 @@ open ls_bit64 ls_region_alloc(LS_Region *r,ls_bit64 n)
 }
 
 /* 重置 */
-open ls_bit64 ls_region_reset(LS_Region *r)
+open ls_bit64 ls_region_reset:(LS_Region*)r
 // [v3.1 已废弃 EnterMust] 原消息：region cannot be NULL
 {
     or (r == 0) { return 0; };
@@ -56,7 +51,7 @@ open ls_bit64 ls_region_reset(LS_Region *r)
 }
 
 /* 剩余容量 */
-open ls_bit64 ls_region_remaining(LS_Region *r)
+open ls_bit64 ls_region_remaining:(LS_Region*)r
 // [v3.1 已废弃 EnterMust] 原消息：region cannot be NULL
 {
     or (r == 0) { return 0; };

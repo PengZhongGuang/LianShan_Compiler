@@ -4,16 +4,16 @@
 
 module main;
 
-extern ls_bit64 ls_print_int(ls_bit64 x);
-extern ls_bit64 ls_print_str(ls_bit64 p, ls_bit64 n);
+extern ls_void ls_print_int:(ls_bit64)x;
+extern ls_void ls_print_str:(ls_bit64)p,n:(ls_bit64)n;
 
-ls_bit64 run() {
+ls_bit64 run:() {
     ls_bit64 a = 5;
-    or (!!a) { ls_print_int(1); };
+    or (!!a) { ls_print_int:1; };
     return 0;
 }
 
-ls_bit64 main() {
-    run();
+ls_bit64 main:() {
+    run:;
     return 0;
 }

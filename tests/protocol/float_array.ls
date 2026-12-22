@@ -18,7 +18,7 @@
 //
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit11_bit52 a[4];
     a[0] = 1.5;
     a[1] = 2.5;

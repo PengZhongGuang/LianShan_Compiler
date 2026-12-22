@@ -21,7 +21,7 @@
 
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit11_bit52 one = 1.0;
 
     /* 2^-52 = DBL_EPSILON，binary64 在 1.0 处的 ULP */

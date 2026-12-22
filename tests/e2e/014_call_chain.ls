@@ -14,7 +14,7 @@ ls_bit64 add_ten:(ls_bit64)x{
     return x + 10;
 }
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit64 t = add_ten:0;
     return inc:t;
 }

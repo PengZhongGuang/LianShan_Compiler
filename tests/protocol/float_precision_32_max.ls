@@ -23,7 +23,7 @@
 
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit8_bit23 one = 1.0;
 
     /* 2^-23 = FLT_EPSILON，binary32 在 1.0 处的 ULP */

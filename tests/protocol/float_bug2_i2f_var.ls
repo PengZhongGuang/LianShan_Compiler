@@ -28,7 +28,7 @@
 
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     /* ① 小整数变量 → 浮点 */
     ls_bit64 i5 = 5;
     ls_bit1_bit11_bit52 d5 = i5;      /* 应为 5.0 */

@@ -11,6 +11,6 @@ ENSURE:(1) ls_bit64 divide:(ls_bit64)a,b:(REQUIRE:(b != 0) ls_bit64)b{
     return a / b;
 }
 
-ls_bit64 main(){
+ls_bit64 main:(){
     return divide:10,b:2;
 }

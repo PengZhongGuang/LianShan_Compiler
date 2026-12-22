@@ -1,21 +1,16 @@
-// /Users/zihua/Desktop/LianShan_self_bootstrap/tests/e2e/127_or_comprehensive.ls
 // 测试：or 语法全面测试
 // 期望退出码：0（全部场景通过）
 //
 // 每个 test_* 函数返回 0（通过）或非 0（失败码）。
 // main 累计失败数，退出码 = 失败数。
 
-//
-// 语法说明：类似 Objective-C 的函数声明与实现，函数声明与实现没有 `+` 和 `-` 号，
-//           返回类型没有 `()` 括号。函数调用没有 `[]`。
-//
 module main;
 
 // ============================================================
 // 场景 1：or(){}; 等价 if(){};（独立块）
 // x = 1 时，3 个独立 or 块都命中，result = 3
 // ============================================================
-ls_bit64 test_or_block(){
+ls_bit64 test_or_block:(){
     ls_bit64 x = 1;
     ls_bit64 result = 0;
     or (x == 1) { result = result + 1; };
@@ -32,7 +27,7 @@ ls_bit64 test_or_block(){
 // 场景 2：or(){}or(){}; 等价 switch（链，命中即跳出）
 // x = 2 时，只有 or(x == 2) 命中，result = 2（不累加 or(x==3)）
 // ============================================================
-ls_bit64 test_or_chain(){
+ls_bit64 test_or_chain:(){
     ls_bit64 x = 2;
     ls_bit64 result = 0;
     or (x == 1) { result = 1; }
@@ -49,7 +44,7 @@ ls_bit64 test_or_chain(){
 // 场景 3：or 链命中即跳出（switch 语义）
 // 多个条件都真时，只执行第一个命中的
 // ============================================================
-ls_bit64 test_or_chain_first_match(){
+ls_bit64 test_or_chain_first_match:(){
     ls_bit64 x = 1;
     ls_bit64 result = 0;
     or (x == 1) { result = result + 1; }
@@ -66,7 +61,7 @@ ls_bit64 test_or_chain_first_match(){
 // ============================================================
 // 场景 4：or 链无命中，不执行任何块
 // ============================================================
-ls_bit64 test_or_chain_no_match(){
+ls_bit64 test_or_chain_no_match:(){
     ls_bit64 x = 99;
     ls_bit64 result = 0;
     or (x == 1) { result = 1; }
@@ -83,7 +78,7 @@ ls_bit64 test_or_chain_no_match(){
 // 场景 5：多条件合并 or(a || b || c)
 // x = 5 时，or(x==1 || x==5 || x==9) 命中
 // ============================================================
-ls_bit64 test_or_multi_cond(){
+ls_bit64 test_or_multi_cond:(){
     ls_bit64 x = 5;
     ls_bit64 result = 0;
     or (x == 1 || x == 5 || x == 9) { result = 5; };
@@ -98,7 +93,7 @@ ls_bit64 test_or_multi_cond(){
 // 场景 6：loopStop 在 or 里跳出 for
 // i=5 时 or(i==5) 命中，loopStop 跳出 for，x = 5
 // ============================================================
-ls_bit64 test_break_in_or_for(){
+ls_bit64 test_break_in_or_for:(){
     ls_bit64 x = 0;
     loop (ls_bit64 i = 0; i < 10; i = i + 1; ;) {
         x = x + 1;
@@ -117,7 +112,7 @@ ls_bit64 test_break_in_or_for(){
 // 场景 7：loopStop 只跳最内层 for（嵌套 for）
 // 外层 i=0，内层 j=0..2，j=1 时 loopStop 只跳内层，外层继续
 // ============================================================
-ls_bit64 test_break_nested_for(){
+ls_bit64 test_break_nested_for:(){
     ls_bit64 count = 0;
     loop (ls_bit64 i = 0; i < 2; i = i + 1; ;) {
         loop (ls_bit64 j = 0; j < 3; j = j + 1; ;) {
@@ -142,7 +137,7 @@ ls_bit64 test_break_nested_for(){
 // or(x<2) 命中 → 跳出整链
 // result = 2
 // ============================================================
-ls_bit64 test_orNext(){
+ls_bit64 test_orNext:(){
     ls_bit64 x = 0;
     ls_bit64 result = 0;
     or (x < 1) {
@@ -173,7 +168,7 @@ ls_bit64 test_orNext(){
 // or(x<3) 命中 → 跳出
 // result = 3
 // ============================================================
-ls_bit64 test_orNext_multi(){
+ls_bit64 test_orNext_multi:(){
     ls_bit64 x = 0;
     ls_bit64 result = 0;
     or (x < 1) {
@@ -208,7 +203,7 @@ ls_bit64 test_return_in_or:(ls_bit64)x{
     return 0;
 }
 
-ls_bit64 test_return(){
+ls_bit64 test_return:(){
     or ((test_return_in_or:2) == 2) {
         return 0;
     } or (1) {
@@ -220,7 +215,7 @@ ls_bit64 test_return(){
 // 场景 11：or 嵌套 or
 // 外层 or(a) 命中后执行内层 or 链
 // ============================================================
-ls_bit64 test_or_nested(){
+ls_bit64 test_or_nested:(){
     ls_bit64 a = 1;
     ls_bit64 b = 2;
     ls_bit64 result = 0;
@@ -241,7 +236,7 @@ ls_bit64 test_or_nested(){
 // 场景 12：嵌套 or 各自管跳出
 // 内层 orNext 不影响外层
 // ============================================================
-ls_bit64 test_or_nested_stop(){
+ls_bit64 test_or_nested_stop:(){
     ls_bit64 a = 1;
     ls_bit64 b = 1;
     ls_bit64 result = 0;
@@ -264,7 +259,7 @@ ls_bit64 test_or_nested_stop(){
 // 场景 13：or 里赋值 + 后续语句
 // 命中后跳出整链，不执行后续 or
 // ============================================================
-ls_bit64 test_or_chain_break(){
+ls_bit64 test_or_chain_break:(){
     ls_bit64 x = 1;
     ls_bit64 result = 0;
     or (x == 1) {
@@ -283,7 +278,7 @@ ls_bit64 test_or_chain_break(){
 // ============================================================
 // 场景 14：or 链 + += 复合赋值
 // ============================================================
-ls_bit64 test_or_compound_assign(){
+ls_bit64 test_or_compound_assign:(){
     ls_bit64 x = 1;
     ls_bit64 result = 0;
     or (x == 1) { result += 1; }
@@ -300,7 +295,7 @@ ls_bit64 test_or_compound_assign(){
 // ============================================================
 // 场景 15：or 链 + 多条件 + 复合赋值
 // ============================================================
-ls_bit64 test_or_multi_compound(){
+ls_bit64 test_or_multi_compound:(){
     ls_bit64 x = 3;
     ls_bit64 result = 0;
     or (x == 1 || x == 2) { result += 1; }
@@ -322,7 +317,7 @@ ls_bit64 test_or_multi_compound(){
 // ============================================================
 // 场景 17：or 独立块 + 链混合
 // ============================================================
-ls_bit64 test_or_mixed(){
+ls_bit64 test_or_mixed:(){
     ls_bit64 x = 1;
     ls_bit64 result = 0;
     or (x == 1) { result = result + 1; };        // 独立块，result = 1
@@ -342,7 +337,7 @@ ls_bit64 test_or_mixed(){
 // ============================================================
 // 场景 18：or 链无任何命中 + 复合赋值
 // ============================================================
-ls_bit64 test_or_no_match_compound(){
+ls_bit64 test_or_no_match_compound:(){
     ls_bit64 x = 99;
     ls_bit64 result = 0;
     or (x == 1) { result += 1; }
@@ -362,7 +357,7 @@ ls_bit64 identity:(ls_bit64)x{
     return x;
 }
 
-ls_bit64 test_or_call(){
+ls_bit64 test_or_call:(){
     ls_bit64 result = 0;
     or ((identity:1) == 1) { result = 1; }
     or ((identity:2) == 2) { result = 2; }
@@ -377,7 +372,7 @@ ls_bit64 test_or_call(){
 // ============================================================
 // 场景 20：or 链 + 逻辑运算
 // ============================================================
-ls_bit64 test_or_logic(){
+ls_bit64 test_or_logic:(){
     ls_bit64 a = 1;
     ls_bit64 b = 0;
     ls_bit64 result = 0;
@@ -394,26 +389,26 @@ ls_bit64 test_or_logic(){
 // ============================================================
 // main：逐个跑，累计失败数
 // ============================================================
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit64 fails = 0;
-    fails = fails + test_or_block();
-    fails = fails + test_or_chain();
-    fails = fails + test_or_chain_first_match();
-    fails = fails + test_or_chain_no_match();
-    fails = fails + test_or_multi_cond();
-    fails = fails + test_break_in_or_for();
-    fails = fails + test_break_nested_for();
-    fails = fails + test_orNext();
-    fails = fails + test_orNext_multi();
-    fails = fails + test_return();
-    fails = fails + test_or_nested();
-    fails = fails + test_or_nested_stop();
-    fails = fails + test_or_chain_break();
-    fails = fails + test_or_compound_assign();
-    fails = fails + test_or_multi_compound();
-    fails = fails + test_or_mixed();
-    fails = fails + test_or_no_match_compound();
-    fails = fails + test_or_call();
-    fails = fails + test_or_logic();
+    fails = fails + test_or_block:;
+    fails = fails + test_or_chain:;
+    fails = fails + test_or_chain_first_match:;
+    fails = fails + test_or_chain_no_match:;
+    fails = fails + test_or_multi_cond:;
+    fails = fails + test_break_in_or_for:;
+    fails = fails + test_break_nested_for:;
+    fails = fails + test_orNext:;
+    fails = fails + test_orNext_multi:;
+    fails = fails + test_return:;
+    fails = fails + test_or_nested:;
+    fails = fails + test_or_nested_stop:;
+    fails = fails + test_or_chain_break:;
+    fails = fails + test_or_compound_assign:;
+    fails = fails + test_or_multi_compound:;
+    fails = fails + test_or_mixed:;
+    fails = fails + test_or_no_match_compound:;
+    fails = fails + test_or_call:;
+    fails = fails + test_or_logic:;
     return fails;
 }

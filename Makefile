@@ -115,3 +115,17 @@ e2e: build
 .PHONY: check-enum-sync
 check-enum-sync:
 	@python3 scripts/check_enum_sync.py 2>/dev/null || echo "（check_enum_sync.py 不适用单文件，跳过）"
+
+# ============================================================
+# 双编译器对拍（C 版 vs 自举版 一条命令出结论）
+#   两路径各自三层自举收敛 + L3/L4 汇编逐字节一致 + e2e 逐条结果一致
+# ============================================================
+
+.PHONY: dual
+dual:
+	@bash scripts/dual_check.sh
+
+# 只比汇编、不跑 e2e（更快）
+.PHONY: dual-asm
+dual-asm:
+	@bash scripts/dual_check.sh --skip-tests

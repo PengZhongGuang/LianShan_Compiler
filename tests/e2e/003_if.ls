@@ -1,4 +1,4 @@
-// /Users/zihua/Desktop/LianShan_self_bootstrap/tests/e2e/003_if.ls
+// tests/e2e/003_if.ls
 //
 // 测试：if/else 条件分支
 // 目的：验证条件判断、标签跳转、分支合并
@@ -12,13 +12,9 @@
 //   - 两个分支都返回
 // 期望：echo $? 输出 1。
 
-//
-// 语法说明：类似 Objective-C 的函数声明与实现，函数声明与实现没有 `+` 和 `-` 号，
-//           返回类型没有 `()` 括号。函数调用没有 `[]`。
-//
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit64 x = 5;
     or (x > 3) {
         return 1;

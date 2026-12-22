@@ -9,7 +9,7 @@ ls_bit1_bit11_bit52 scale(ls_bit64 n){
     return r;
 }
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit11_bit52 x = @scale(2);   // 路径 A：2 是全字面量，浮点返回
     ls_bit64 y = x * 10;            // F2I: 31
     return y - 20;                  // 11

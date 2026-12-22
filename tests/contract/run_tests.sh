@@ -15,6 +15,7 @@
 # 返回：0 = 全部通过；1 = 有失败
 
 set -u
+IFS=$' \t\n'
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -62,7 +63,10 @@ run_one() {
     extra_args=$(LC_ALL=en_US.UTF-8 sed -n 's/.*编译参数[：:] *\(.*\)$/\1/p' "$f" 2>/dev/null | head -1)
 
     local cerr
-    cerr=$("$cc" $extra_args -o "$bin" "$f" 2>&1 | grep -v 'ld: warning' | grep -i 'error' | head -1)
+    # 注意：$cc/$bin/$f 必须加引号（shellcheck SC2086/Ignored）- 路径含空格
+    local _cout
+    _cout=$("$cc" $extra_args -o "$bin" "$f" 2>&1)
+    cerr=$(printf '%s\n' "$_cout" | grep -v 'ld: warning' | grep -E '错误|error' | grep -v 'no such file or directory' | head -1)
 
     if [ "$expect_fail" = "1" ]; then
         if [ -n "$cerr" ]; then

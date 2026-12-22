@@ -3,11 +3,11 @@
 
 module main;
 
-extern ls_bit64 ls_print_fixed(ls_bit64 x,ls_bit64 scale);
-extern ls_bit64 ls_print_str(ls_bit64 buf,ls_bit64 len);
-extern la_void ls_print_ln();
+extern ls_void ls_print_fixed:(ls_bit64)x,scale:(ls_bit64)scale;
+extern ls_void ls_print_str:(ls_bit64)buf,len:(ls_bit64)len;
+extern ls_void ls_print_ln:();
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit11_bit52 a= 3.14;
     ls_bit1_bit11_bit52 b= 1.5;
     ls_bit1_bit11_bit52 c= a + b;

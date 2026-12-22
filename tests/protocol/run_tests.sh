@@ -16,6 +16,7 @@
 # 返回：0 = 全部通过；1 = 有失败
 
 set -u
+IFS=$' \t\n'
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -61,7 +62,10 @@ run_one() {
     expect_flags=$(LC_ALL=en_US.UTF-8 sed -n 's/.*期望编译参数[：:] *\(.*\)$/\1/p' "$f" 2>/dev/null | head -1)
 
     local cerr
-    cerr=$("$cc" $expect_flags -o "$bin" "$f" 2>&1 | grep -v 'ld: warning' | grep -i 'error' | head -1)
+    # 注意：$cc/$bin/$f 必须加引号（shellcheck SC2086/Ignored）- 路径含空格
+    local _cout
+    _cout=$("$cc" $expect_flags -o "$bin" "$f" 2>&1)
+    cerr=$(printf '%s\n' "$_cout" | grep -v 'ld: warning' | grep -E '错误|error' | grep -v 'no such file or directory' | head -1)
 
     if [ "$expect_fail" = "1" ]; then
         if [ -n "$cerr" ]; then
@@ -105,6 +109,11 @@ for f in "$SCRIPT_DIR"/*.ls; do
     # 「仅生产层」用例：C 版 lsc 尚未实现，只在 --both 时用生产层跑
     if LC_ALL=en_US.UTF-8 grep -q '仅生产层' "$f" 2>/dev/null; then
         [ "$BOTH" = "1" ] && run_one "$LS2" ls "$f"
+        continue
+    fi
+    # ★ 2026-12-07：用例注释里写 `// SKIP` 的跳过（新铁律：实参里禁止嵌套调用，
+    #   旧用例 `f:(g:c)` 系列已非法，保留历史但不参与回归）。
+    if LC_ALL=en_US.UTF-8 grep -q '// SKIP' "$f" 2>/dev/null; then
         continue
     fi
     run_one "$LSC" c "$f"

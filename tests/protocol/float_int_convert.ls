@@ -30,7 +30,7 @@
 
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     /* ① F2I 截断向零 */
     ls_bit1_bit11_bit52 p = 7.9;
     ls_bit64 a = p;                       /* 7 */

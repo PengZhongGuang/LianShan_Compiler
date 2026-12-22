@@ -3,7 +3,7 @@
 
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit11_bit52 a= 3.14;
     ls_bit1_bit11_bit52 b= 1.5;
     ls_bit1_bit11_bit52 c= a + b;    /* 4.64 */

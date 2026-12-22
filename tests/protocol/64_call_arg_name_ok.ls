@@ -7,7 +7,7 @@ module main;
 
 open ls_bit64 func_add:(ls_bit64)cap,ib:(ls_bit64)x{ return cap + x; }
 
-open ls_bit64 main(){
+open ls_bit64 main:(){
     ls_bit64 r = func_add:1,ib:2;
     return r;
 }

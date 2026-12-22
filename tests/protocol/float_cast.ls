@@ -10,7 +10,7 @@
 //     f32  → f64    F32_TO_F64 (cvtss2sd)
 //     f64  → f32    F64_TO_F32 (cvtsd2ss)
 module main;
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit64 ok = 0;
 
     // 1. 浮点 → 整数（截断，不是四舍五入）

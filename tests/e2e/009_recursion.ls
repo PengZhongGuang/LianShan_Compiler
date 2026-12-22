@@ -14,6 +14,6 @@ ls_bit64 fact:(ls_bit64)n{
     };
 }
 
-ls_bit64 main(){
+ls_bit64 main:(){
     return fact:5;
 }

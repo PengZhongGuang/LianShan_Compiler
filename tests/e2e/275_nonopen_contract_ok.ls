@@ -10,7 +10,7 @@ ls_bit64 f:(ls_bit64)k,a:(REQUIRE:(a > 0) ls_bit64)a {
     return a;
 }
 
-ls_bit64 main() {
+ls_bit64 main:() {
     ls_bit64 r = f:0,a:1;
     return r + 6;
 }

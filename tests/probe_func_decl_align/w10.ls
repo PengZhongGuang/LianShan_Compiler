@@ -1,0 +1,4 @@
+module m;
+ls_bit64 f(ls_bit64 x);
+ls_bit64 main(){ f(1); return 0; }
+ls_bit64 f(ls_bit64 x){ return x + 100; }

@@ -12,9 +12,9 @@
 //   · 0.1 + 0.2 > 0.3 在 C 里 true（二进制不能精确表示）。
 module main;
 
-ls_bit1_bit11_bit52 half(ls_bit1_bit11_bit52 x){ return x / 2.0; }
+ls_bit1_bit11_bit52 half:(ls_bit1_bit11_bit52)x{ return x / 2.0; }
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit64 ok = 0;
 
     /* ① 浮点一元负号 */
@@ -27,7 +27,8 @@ ls_bit64 main(){
     or ((ls_bit64)(n * 4.0) == 0 - 6) { ok = ok + 1; };
 
     /* ③ 浮点函数传参 + 返回 */
-    or ((ls_bit64)(half(7.0) * 10.0) == 35) { ok = ok + 1; };
+    ls_bit1_bit11_bit52 h = half:7.0;
+    or ((ls_bit64)(h * 10.0) == 35) { ok = ok + 1; };
 
     /* ④ 0.1 + 0.2 > 0.3（C 里为真） */
     ls_bit1_bit11_bit52 p1 = 0.1;

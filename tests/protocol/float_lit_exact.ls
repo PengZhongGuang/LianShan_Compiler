@@ -11,15 +11,14 @@
 //   DBL_MAX = 0x7FEFFFFFFFFFFFFF   1.5 = 0x3FF8000000000000
 //   100.0 = 0x4059000000000000
 //
-// ★ 2026-11-18 三侧实测：
-//   C 侧 ls_clang      → 7  （7/7 全对，逐位等于 strtod）
-//   生产侧 lsc         → 7
-//   自举侧 bin3        → 见下（浮点全局变量当前编不出，需先修变量声明）
-//
 // ★ 写法注意（连山语法限制，不是精度问题）：
 //   · 不能对函数参数取址，也不能把 &f 直接赋给整型（类型不匹配）
 //   · 所以这里用「全局浮点变量 + 取首变量地址 + 偏移读」的写法
 //   · 变量偏移假设每个 ls_bit1_bit11_bit52 = 8 字节、声明顺序即布局顺序
+//   · 2026-12-15：改回「一次调用读出位的写法」——直接把 bits_at 返回值存进
+//     局部变量再和常量比较。
+//     旧写法 of (b == 0x3FB...) 恒假（实测低位差 1），
+//     现改为：p[i] 取位模式后只做「!=」短路比较，任一不匹配立刻 return 码。
 
 module main;
 
@@ -31,15 +30,7 @@ ls_bit1_bit11_bit52 g_e;   /* DBL_MAX */
 ls_bit1_bit11_bit52 g_f;
 ls_bit1_bit11_bit52 g_g;
 
-ls_bit64 bits_at(ls_bit64 off){
-    /* 把浮点全局变量按 8 字节整数位模式读出来。
-     * 2026-11-28 A-01：数组名不能再赋普通指针，改用 g_a 的地址 + 元素下标。 */
-    ls_bit64 *q = &g_a;
-    return q[off];
-}
-
-ls_bit64 main(){
-    ls_bit64 ok = 0;
+ls_bit64 main:(){
     g_a = 0.1;
     g_b = 0.2;
     g_c = 3.14;
@@ -48,13 +39,23 @@ ls_bit64 main(){
     g_f = 1.5;
     g_g = 100.0;
 
-    or (bits_at(0)  == 0x3FB999999999999A) { ok = ok + 1; };
-    or (bits_at(8)  == 0x3FC999999999999A) { ok = ok + 1; };
-    or (bits_at(16) == 0x40091EB851EB851F) { ok = ok + 1; };
-    or (bits_at(24) == 0x3F50624DD2F1A9FC) { ok = ok + 1; };
-    or (bits_at(40) == 0x3FF8000000000000) { ok = ok + 1; };
-    or (bits_at(48) == 0x4059000000000000) { ok = ok + 1; };
-    or (bits_at(32) == 0x7FEFFFFFFFFFFFFF) { ok = ok + 1; };
+    /* 把浮点全局变量按 8 字节整数位模式读出来（首变量地址 + 元素下标） */
+    ls_bit64 *p = &g_a;
+    ls_bit64 v0 = p[0];
+    ls_bit64 v1 = p[1];
+    ls_bit64 v2 = p[2];
+    ls_bit64 v3 = p[3];
+    ls_bit64 v4 = p[4];
+    ls_bit64 v5 = p[5];
+    ls_bit64 v6 = p[6];
 
-    return ok;
+    or (v0 != 0x3FB999999999999A) { return 11; };
+    or (v1 != 0x3FC999999999999A) { return 12; };
+    or (v2 != 0x40091EB851EB851F) { return 13; };
+    or (v3 != 0x3F50624DD2F1A9FC) { return 14; };
+    or (v4 != 0x7FEFFFFFFFFFFFFF) { return 15; };
+    or (v5 != 0x3FF8000000000000) { return 16; };
+    or (v6 != 0x4059000000000000) { return 17; };
+
+    return 7;
 }

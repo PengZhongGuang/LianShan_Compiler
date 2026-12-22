@@ -32,7 +32,7 @@
 
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit8_bit23 one  = 1.0;
     ls_bit1_bit8_bit23 half = 0.000000059604644775390625;   /* 2^-24，半个 binary32 ULP */
 

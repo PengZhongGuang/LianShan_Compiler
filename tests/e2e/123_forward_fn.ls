@@ -25,6 +25,6 @@ ls_bit64 is_odd:(ls_bit64)n{
     };
 }
 
-ls_bit64 main(){
+ls_bit64 main:(){
     return is_even:10;   // 10 是偶数 → 1
 }

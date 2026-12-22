@@ -38,7 +38,8 @@ for f in "$SRC_DIR"/*.ls; do
     want=$(grep -m1 '预期输出：' "$f" | sed 's/.*预期输出：//' | tr -d ' ')
 
     bin="$TMP_DIR/$name"
-    cerr=$("$LSC" -o "$bin" "$f" 2>&1 | grep -v "ld: warning")
+    # 过滤链接器与命名规范的 warning（只把真错误当失败）
+    cerr=$("$LSC" -o "$bin" "$f" 2>&1 | grep -v "ld: warning" | grep -v ": warning: ")
     if [ -n "$cerr" ]; then
         echo "FAIL $name  [编译失败] $cerr"
         FAIL=$((FAIL + 1)); FAILED="$FAILED $name"

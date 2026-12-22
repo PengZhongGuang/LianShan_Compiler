@@ -19,20 +19,20 @@
 
 module main;
 
-extern ls_bit1_bit11_bit52 sqrt(ls_bit1_bit11_bit52 x);
-extern ls_bit1_bit11_bit52 floor(ls_bit1_bit11_bit52 x);
-extern ls_bit1_bit11_bit52 fabs(ls_bit1_bit11_bit52 x);
-extern ls_bit1_bit11_bit52 fmod(ls_bit1_bit11_bit52 a, ls_bit1_bit11_bit52 b);
-extern ls_bit1_bit11_bit52 pow(ls_bit1_bit11_bit52 a, ls_bit1_bit11_bit52 b);
+extern ls_bit1_bit11_bit52 sqrt:(ls_bit1_bit11_bit52)x;
+extern ls_bit1_bit11_bit52 floor:(ls_bit1_bit11_bit52)x;
+extern ls_bit1_bit11_bit52 fabs:(ls_bit1_bit11_bit52)x;
+extern ls_bit1_bit11_bit52 fmod:(ls_bit1_bit11_bit52)a,b:(ls_bit1_bit11_bit52)b;
+extern ls_bit1_bit11_bit52 pow:(ls_bit1_bit11_bit52)a,b:(ls_bit1_bit11_bit52)b;
 
-ls_bit64 main(){
-    ls_bit64 a = sqrt(144.0);        /* 12 */
-    ls_bit64 b = sqrt(2.0);          /* 1 (截断) */
-    ls_bit64 c = floor(7.9);         /* 7 */
-    ls_bit64 d = floor(0.0 - 7.1);   /* -8 */
-    ls_bit64 e = fabs(0.0 - 3.25);   /* 3 */
-    ls_bit64 f = fmod(17.0, 5.0);    /* 2 */
-    ls_bit64 g = pow(2.0, 10.0);     /* 1024 */
+ls_bit64 main:(){
+    ls_bit64 a = sqrt:144.0;        /* 12 */
+    ls_bit64 b = sqrt:2.0;          /* 1 (截断) */
+    ls_bit64 c = floor:7.9;         /* 7 */
+    ls_bit64 d = floor:(0.0 - 7.1);   /* -8 */
+    ls_bit64 e = fabs:(0.0 - 3.25);   /* 3 */
+    ls_bit64 f = fmod:17.0,b:5.0;    /* 2 */
+    ls_bit64 g = pow:2.0,b:10.0;     /* 1024 */
 
     /* 前六项和 = 12+1+7-8+3+2 = 17 */
     ls_bit64 sum1 = a + b + c + d + e + f;

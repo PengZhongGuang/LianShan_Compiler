@@ -1,17 +1,12 @@
-// /Users/zihua/Desktop/LianShan_self_bootstrap/tests/e2e/ls_env.ls
 // 连山底层库 —— 环境上下文（LS_Env）
 //
 // 对应 C 版：ls_libc_env.h
 //
 // 设计：显式传递 env，零全局状态。
 
-//
-// 语法说明：类似 Objective-C 的函数声明与实现，函数声明与实现没有 `+` 和 `-` 号，
-//           返回类型没有 `()` 括号。函数调用没有 `[]`。
-//
 module ls_env;
 
-extern ls_mem *ls_alloc (ls_bit64 n);
+extern ls_mem * ls_alloc:(ls_bit64)n;
 
 open bitGroup LS_Env {
     /* 内存 */
@@ -27,8 +22,8 @@ open bitGroup LS_Env {
 }
 
 /* 创建环境 */
- open LS_Env *ls_env_create(ls_bit64 arena){
-    LS_Env *e = ls_alloc(40);   /* 5 个 ls_bit64 */
+ open LS_Env * ls_env_create:(ls_bit64)arena{
+    LS_Env *e = ls_alloc:40;   /* 5 个 ls_bit64 */
     e.arena = arena;
     e.env_id = 0;
     e.generation = 1;
@@ -38,7 +33,7 @@ open bitGroup LS_Env {
 }
 
 /* 判断环境是否有效 */
-open ls_bit64 ls_env_is_valid(LS_Env *env)
+open ls_bit64 ls_env_is_valid:(LS_Env*)env
 // [v3.1 已废弃 EnterMust] 原消息：env cannot be NULL
 {
     or (env == 0) { return 0; };

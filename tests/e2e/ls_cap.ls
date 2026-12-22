@@ -1,4 +1,3 @@
-// /Users/zihua/Desktop/LianShan_self_bootstrap/tests/e2e/ls_cap.ls
 // 连山底层库 —— 能力令牌（LS_Cap）
 //
 // 对应 C 版：ls_libc_cap.h
@@ -6,13 +5,9 @@
 // 简化版：6 字段（cap_id / version / magic / rights / state / target）。
 // 未来可能扩展（parent / anchor_slot / ghost_entry 等）。
 
-//
-// 语法说明：类似 Objective-C 的函数声明与实现，函数声明与实现没有 `+` 和 `-` 号，
-//           返回类型没有 `()` 括号。函数调用没有 `[]`。
-//
 module ls_cap;
 
-extern ls_mem *ls_alloc (ls_bit64 n);
+extern ls_mem * ls_alloc:(ls_bit64)n;
 
 /* 权限位 */
  open const  ls_bit64 LS_RIGHT_READ = 1;
@@ -34,8 +29,8 @@ extern ls_mem *ls_alloc (ls_bit64 n);
 }
 
 /* 创建能力 */
- open LS_Cap *ls_cap_new(ls_bit64 cap_id, ls_bit64 rights, ls_bit64 target) {
-    LS_Cap *c = ls_alloc(48);   /* 6 个 ls_bit64 */
+ open LS_Cap * ls_cap_new:(ls_bit64)cap_id,(ls_bit64)rights,(ls_bit64)target {
+    LS_Cap *c = ls_alloc:48;   /* 6 个 ls_bit64 */
     c.cap_id = cap_id;
     c.version = 1;
     c.magic = 83913853543455;     /* "LSCAP_" 的十进制近似 */
@@ -46,7 +41,7 @@ extern ls_mem *ls_alloc (ls_bit64 n);
 }
 
 /* 验证能力是否有效 */
-open ls_bit64 ls_cap_verify(LS_Cap *c)
+open ls_bit64 ls_cap_verify:(LS_Cap*)c
 // [v3.1 已废弃 EnterMust] 原消息：cap cannot be NULL
 {
     or (c == 0) { return 0; };
@@ -62,7 +57,7 @@ open ls_bit64 ls_cap_verify(LS_Cap *c)
 }
 
 /* 撤销能力 */
-open ls_bit64 ls_cap_revoke(LS_Cap *c)
+open ls_bit64 ls_cap_revoke:(LS_Cap*)c
 // [v3.1 已废弃 EnterMust] 原消息：cap cannot be NULL
 {
     or (c == 0) { return 0; };

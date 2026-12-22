@@ -17,7 +17,7 @@
 
 module main;
 
-ls_bit64 main(){
+ls_bit64 main:(){
     ls_bit1_bit11_bit52 one = 1.0;
     ls_bit1_bit11_bit52 tiny = 0.0000000000000002220446049250313;
     ls_bit1_bit11_bit52 sum = one + tiny;

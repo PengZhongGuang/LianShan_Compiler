@@ -1,14 +1,9 @@
-// /Users/zihua/Desktop/LianShan_self_bootstrap/tests/e2e/ls_result.ls
 // 连山底层库 —— Result 类型（测试用头文件）
 //
 // 对应 C 版：ls_libc_result.h
 //
 
 
-//
-// 语法说明：类似 Objective-C 的函数声明与实现，函数声明与实现没有 `+` 和 `-` 号，
-//           返回类型没有 `()` 括号。函数调用没有 `[]`。
-//
 module ls_result;
 
 open bitGroup LS_Result {
