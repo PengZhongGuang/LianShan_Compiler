@@ -1,0 +1,542 @@
+// ============================================================
+// dual_check.lss —— 双编译器对拍（连山脚本版）
+// ------------------------------------------------------------
+//   路径 1（C 版）    ：BOOT_A 引导 → L1 → L2 → L3 → L4
+//   路径 2（自举版）：BOOT_B 引导 → L1 → L2 → L3 → L4
+//
+//   每一步：-S 编汇编 + clang 链 lslib
+//   收敛判据：L3.s == L4.s（不动点）
+//   对拍判据：两路径 L3.s / L4.s 逐字节一致
+//   测试判据：两路径各自 L3 跑 tests/e2e，逐条一致
+//
+// 用法：
+//   ./LSS scripts/dual_check.lss                 # 完整对拍
+//   ./LSS scripts/dual_check.lss --skip-tests    # 只比汇编，不跑 e2e
+//   BOOT_A=... BOOT_B=... ./LSS scripts/dual_check.lss
+//
+// 退出码：0 = 全对齐；1 = 对拍/收敛/测试不一致；2 = 环境错误
+// ============================================================
+
+ls_arena_init:536870912;
+
+// ---- ROOT = argv[0] 目录的上一层 ----
+ls_bit64 selfarg = ls_argv_at:argv,i:0;
+ls_bit64 selfpath = ls_alloc_p:2048;
+ls_plat_realpath:selfarg,outbuf:selfpath;
+ls_bit64 rootbuf = ls_alloc_p:2048;
+ls_bit64 selflen = slen:selfpath;
+ls_bit64 li = 0;
+ls_bit64 lastslash = 0;
+ls_bit64 prevslash = 0;
+loop (; li < selflen ; ; ;) {
+    ls_bit64 c0 = ls_plat_load1:(selfpath + li);
+    or (c0 == 47) { prevslash = lastslash; lastslash = li; };
+    li = li + 1;
+};
+ls_bit64 cutpos = lastslash;
+or (prevslash > 0) { cutpos = prevslash; };
+li = 0;
+loop (; li <= cutpos ; ; ;) {
+    ls_bit64 c1 = ls_plat_load1:(selfpath + li);
+    or (li < cutpos) { ls_plat_store1:(rootbuf + li),v:c1; };
+    li = li + 1;
+};
+ls_plat_store1:(rootbuf + cutpos),v:0;
+
+// ---- 参数/环境 ----
+ls_bit64 baselib = env:"BASELIB";
+or (baselib == 0) { baselib = "/Users/zihua/Desktop/LianShan_BaseLibrary"; };
+ls_bit64 boot_a = env:"BOOT_A";
+or (boot_a == 0) { boot_a = scat:rootbuf,b:"/bin/GCC_ls_bin"; };
+ls_bit64 boot_b = env:"BOOT_B";
+or (boot_b == 0) { boot_b = scat:rootbuf,b:"/main_ls_bin4"; };
+
+ls_bit64 skip_tests = 0;
+ls_bit64 a1 = ls_argv_at:argv,i:1;
+or (a1 != 0) { or (seq:a1,b:"--skip-tests") { skip_tests = 1; }; };
+
+ls_bit64 main_ls = scat:rootbuf,b:"/src/main.ls";
+ls_bit64 tmpdir = env:"DUAL_TMP";
+or (tmpdir == 0) { tmpdir = "/tmp/dual_check_lss"; };
+ls_bit64 ldflags = "-nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0";
+
+ls_bit64 p_ctor = scat:rootbuf,b:"/ctor_sentinel.s";
+ls_bit64 shbuf = ls_alloc_p:64;
+ls_plat_store64:(shbuf + 0),v:"/bin/sh";
+ls_plat_store64:(shbuf + 8),v:"-c";
+ls_plat_store64:(shbuf + 24),v:0;
+
+ls_bit64 fail = 0;
+ls_bit64 a_ok = 1;
+ls_bit64 b_ok = 1;
+ls_bit64 a3s = "";
+ls_bit64 b3s = "";
+ls_bit64 a4s = "";
+ls_bit64 b4s = "";
+ls_bit64 a3bin = "";
+ls_bit64 b3bin = "";
+
+// ---- 建 TMP ----
+ls_bit64 cmd0 = "rm -rf \"";
+cmd0 = scat:cmd0,b:tmpdir;
+cmd0 = scat:cmd0,b:"\" && mkdir -p \"";
+cmd0 = scat:cmd0,b:tmpdir;
+cmd0 = scat:cmd0,b:"\"";
+ls_plat_store64:(shbuf + 16),v:cmd0;
+ls_bit64 sp0 = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+or (sp0 > 0) { ls_bit64 sb0 = ls_alloc_p:8; ls_plat_waitpid:sp0,status:sb0,opts:0; };
+
+// ============================================================
+// 路径1：tag=A, boot=boot_a
+// ============================================================
+outln:"######## 路径1 ########";
+ls_bit64 cur_bin = boot_a;
+ls_bit64 k = 1;
+loop (; k <= 4 ; ; ;) {
+    ls_bit64 kbuf = ls_alloc_p:16;
+    itos:buf:kbuf,x:k;
+    ls_bit64 asm_p = scat:tmpdir,b:"/A_L";
+    asm_p = scat:asm_p,b:kbuf;
+    asm_p = scat:asm_p,b:".s";
+    ls_bit64 bin_p = scat:tmpdir,b:"/A_L";
+    bin_p = scat:bin_p,b:kbuf;
+
+    out:"  L"; pint:k; outln:" 编译…";
+
+    // compile
+    ls_bit64 cmdp = "\"";
+    cmdp = scat:cmdp,b:cur_bin;
+    cmdp = scat:cmdp,b:"\" \"";
+    cmdp = scat:cmdp,b:main_ls;
+    cmdp = scat:cmdp,b:"\" -S -o \"";
+    cmdp = scat:cmdp,b:asm_p;
+    cmdp = scat:cmdp,b:"\" 2>&1 | grep -iv 发现空块 | head -3";
+    ls_plat_store64:(shbuf + 16),v:cmdp;
+    ls_bit64 spc = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+    ls_bit64 crc = 1;
+    or (spc > 0) {
+        ls_bit64 sbc = ls_alloc_p:8;
+        ls_plat_waitpid:spc,status:sbc,opts:0;
+        ls_bit64 svc = ls_plat_load64:sbc;
+        crc = (svc / 256) % 256;
+    };
+
+    ls_bit64 fd = ls_open:asm_p,flags:0,mode:0;
+    ls_bit64 asz = 1;
+    or (fd >= 0) { asz = ls_lseek:fd,off:0,whence:2; ls_close:fd; };
+    or (fd >= 0 && asz == 0 - 9) { asz = 0; };
+    or (crc != 0) {
+        out:"  ✘ [A] L"; pint:k; outln:" 编译失败(rc)";
+        a_ok = 0;
+        k = 5;
+    };
+    or (asz == 0) {
+        out:"  ✘ [A] L"; pint:k; outln:" 编译失败(空文件)";
+        a_ok = 0;
+        k = 5;
+    };
+
+    or (a_ok == 1) {
+        // .s 里有没有 __ls_ctor_begin
+        ls_bit64 has_ctor = 0;
+        ls_bit64 sfd = ls_open:asm_p,flags:0,mode:0;
+        or (sfd >= 0) {
+            ls_bit64 sbuf = ls_alloc_p:8000000;
+            ls_bit64 sn = ls_read:sfd,buf:sbuf,len:8000000;
+            ls_close:sfd;
+            ls_bit64 hi = 0;
+            loop (; hi + 15 <= sn ; ; ;) {
+                ls_bit64 allmatch = 1;
+                ls_bit64 hj = 0;
+                loop (; hj < 15 ; ; ;) {
+                    ls_bit64 rb = ls_plat_load1:(sbuf + hi + hj);
+                    ls_bit64 tb = 0;
+                    or (hj == 0)  { tb = 95; };
+                    or (hj == 1)  { tb = 95; };
+                    or (hj == 2)  { tb = 108; };
+                    or (hj == 3)  { tb = 115; };
+                    or (hj == 4)  { tb = 95; };
+                    or (hj == 5)  { tb = 99; };
+                    or (hj == 6)  { tb = 116; };
+                    or (hj == 7)  { tb = 111; };
+                    or (hj == 8)  { tb = 114; };
+                    or (hj == 9)  { tb = 95; };
+                    or (hj == 10) { tb = 98; };
+                    or (hj == 11) { tb = 101; };
+                    or (hj == 12) { tb = 103; };
+                    or (hj == 13) { tb = 105; };
+                    or (hj == 14) { tb = 110; };
+                    or (rb != tb) { allmatch = 0; };
+                    hj = hj + 1;
+                };
+                or (allmatch == 1) { has_ctor = 1; };
+                hi = hi + 1;
+            };
+        };
+        ls_bit64 lcmd = "/usr/bin/clang ";
+        lcmd = scat:lcmd,b:ldflags;
+        lcmd = scat:lcmd,b:" \"";
+        lcmd = scat:lcmd,b:asm_p;
+        lcmd = scat:lcmd,b:"\" ";
+        or (has_ctor == 0) {
+            lcmd = scat:lcmd,b:"\"";
+            lcmd = scat:lcmd,b:p_ctor;
+            lcmd = scat:lcmd,b:"\" ";
+        };
+        lcmd = scat:lcmd,b:"\"";
+        lcmd = scat:lcmd,b:baselib;
+        lcmd = scat:lcmd,b:"/libls_baselib.lslib\" \"";
+        lcmd = scat:lcmd,b:baselib;
+        lcmd = scat:lcmd,b:"/libls_platform.lslib\" -Wl,-rpath,\"";
+        lcmd = scat:lcmd,b:rootbuf;
+        lcmd = scat:lcmd,b:"\" -Wl,-rpath,\"";
+        lcmd = scat:lcmd,b:baselib;
+        lcmd = scat:lcmd,b:"\" -o \"";
+        lcmd = scat:lcmd,b:bin_p;
+        lcmd = scat:lcmd,b:"\" 2>&1 | grep -iv 'ld: warning' | head -3";
+        ls_plat_store64:(shbuf + 16),v:lcmd;
+        ls_bit64 spl = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+        ls_bit64 lrc = 1;
+        or (spl > 0) {
+            ls_bit64 sbl = ls_alloc_p:8;
+            ls_plat_waitpid:spl,status:sbl,opts:0;
+            ls_bit64 svl = ls_plat_load64:sbl;
+            lrc = (svl / 256) % 256;
+        };
+        ls_bit64 fdb = ls_open:bin_p,flags:0,mode:0;
+        or (lrc != 0 || fdb < 0) {
+            out:"  ✘ [A] L"; pint:k; outln:" 链接失败";
+            a_ok = 0;
+            k = 5;
+        };
+        or (fdb >= 0) { ls_close:fdb; };
+
+        or (a_ok == 1) {
+            ls_bit64 chm = "chmod +x \"";
+            chm = scat:chm,b:bin_p;
+            chm = scat:chm,b:"\"";
+            ls_plat_store64:(shbuf + 16),v:chm;
+            ls_bit64 spm = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+            or (spm > 0) { ls_bit64 sbmx = ls_alloc_p:8; ls_plat_waitpid:spm,status:sbmx,opts:0; };
+
+            out:"  ✔ [A] L"; pint:k; out:" 完成  asz="; pint:asz; outln:"";
+            cur_bin = bin_p;
+            or (k == 3) { a3s = asm_p; a3bin = bin_p; };
+            or (k == 4) {
+                // 收敛检查
+                ls_bit64 ccmd = "cmp -s \"";
+                ccmd = scat:ccmd,b:a3s;
+                ccmd = scat:ccmd,b:"\" \"";
+                ccmd = scat:ccmd,b:asm_p;
+                ccmd = scat:ccmd,b:"\"";
+                ls_plat_store64:(shbuf + 16),v:ccmd;
+                ls_bit64 spc2 = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+                ls_bit64 crc2 = 1;
+                or (spc2 > 0) {
+                    ls_bit64 sbc2 = ls_alloc_p:8;
+                    ls_plat_waitpid:spc2,status:sbc2,opts:0;
+                    ls_bit64 svc2 = ls_plat_load64:sbc2;
+                    crc2 = (svc2 / 256) % 256;
+                };
+                or (crc2 == 0) { outln:"  ✔ [A] 收敛：L3.s == L4.s"; };
+                or (crc2 != 0) { outln:"  ✘ [A] 未收敛：L3.s != L4.s"; a_ok = 0; };
+            };
+        };
+    };
+    k = k + 1;
+};
+
+// ============================================================
+// 路径2：tag=B, boot=boot_b
+// ============================================================
+outln:"######## 路径2 ########";
+cur_bin = boot_b;
+k = 1;
+loop (; k <= 4 ; ; ;) {
+    ls_bit64 kbufb = ls_alloc_p:16;
+    itos:buf:kbufb,x:k;
+    ls_bit64 asm_pb = scat:tmpdir,b:"/B_L";
+    asm_pb = scat:asm_pb,b:kbufb;
+    asm_pb = scat:asm_pb,b:".s";
+    ls_bit64 bin_pb = scat:tmpdir,b:"/B_L";
+    bin_pb = scat:bin_pb,b:kbufb;
+
+    out:"  L"; pint:k; outln:" 编译…";
+
+    ls_bit64 cmdpb = "\"";
+    cmdpb = scat:cmdpb,b:cur_bin;
+    cmdpb = scat:cmdpb,b:"\" \"";
+    cmdpb = scat:cmdpb,b:main_ls;
+    cmdpb = scat:cmdpb,b:"\" -S -o \"";
+    cmdpb = scat:cmdpb,b:asm_pb;
+    cmdpb = scat:cmdpb,b:"\" 2>&1 | grep -iv 发现空块 | head -3";
+    ls_plat_store64:(shbuf + 16),v:cmdpb;
+    ls_bit64 spcb = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+    ls_bit64 crcb = 1;
+    or (spcb > 0) {
+        ls_bit64 sbcb = ls_alloc_p:8;
+        ls_plat_waitpid:spcb,status:sbcb,opts:0;
+        ls_bit64 svcb = ls_plat_load64:sbcb;
+        crcb = (svcb / 256) % 256;
+    };
+
+    ls_bit64 fdbb = ls_open:asm_pb,flags:0,mode:0;
+    ls_bit64 aszb = 1;
+    or (fdbb >= 0) { aszb = ls_lseek:fdbb,off:0,whence:2; ls_close:fdbb; };
+    or (fdbb >= 0 && aszb == 0 - 9) { aszb = 0; };
+    or (crcb != 0) {
+        out:"  ✘ [B] L"; pint:k; outln:" 编译失败(rc)";
+        b_ok = 0;
+        k = 5;
+    };
+    or (aszb == 0) {
+        out:"  ✘ [B] L"; pint:k; outln:" 编译失败(空文件)";
+        b_ok = 0;
+        k = 5;
+    };
+
+    or (b_ok == 1) {
+        ls_bit64 has_ctorb = 0;
+        ls_bit64 sfdb = ls_open:asm_pb,flags:0,mode:0;
+        or (sfdb >= 0) {
+            ls_bit64 sbufb = ls_alloc_p:8000000;
+            ls_bit64 snb = ls_read:sfdb,buf:sbufb,len:8000000;
+            ls_close:sfdb;
+            ls_bit64 hib = 0;
+            loop (; hib + 15 <= snb ; ; ;) {
+                ls_bit64 allmatchb = 1;
+                ls_bit64 hjb = 0;
+                loop (; hjb < 15 ; ; ;) {
+                    ls_bit64 rbb = ls_plat_load1:(sbufb + hib + hjb);
+                    ls_bit64 tbb = 0;
+                    or (hjb == 0)  { tbb = 95; };
+                    or (hjb == 1)  { tbb = 95; };
+                    or (hjb == 2)  { tbb = 108; };
+                    or (hjb == 3)  { tbb = 115; };
+                    or (hjb == 4)  { tbb = 95; };
+                    or (hjb == 5)  { tbb = 99; };
+                    or (hjb == 6)  { tbb = 116; };
+                    or (hjb == 7)  { tbb = 111; };
+                    or (hjb == 8)  { tbb = 114; };
+                    or (hjb == 9)  { tbb = 95; };
+                    or (hjb == 10) { tbb = 98; };
+                    or (hjb == 11) { tbb = 101; };
+                    or (hjb == 12) { tbb = 103; };
+                    or (hjb == 13) { tbb = 105; };
+                    or (hjb == 14) { tbb = 110; };
+                    or (rbb != tbb) { allmatchb = 0; };
+                    hjb = hjb + 1;
+                };
+                or (allmatchb == 1) { has_ctorb = 1; };
+                hib = hib + 1;
+            };
+        };
+        ls_bit64 lcmdb = "/usr/bin/clang ";
+        lcmdb = scat:lcmdb,b:ldflags;
+        lcmdb = scat:lcmdb,b:" \"";
+        lcmdb = scat:lcmdb,b:asm_pb;
+        lcmdb = scat:lcmdb,b:"\" ";
+        or (has_ctorb == 0) {
+            lcmdb = scat:lcmdb,b:"\"";
+            lcmdb = scat:lcmdb,b:p_ctor;
+            lcmdb = scat:lcmdb,b:"\" ";
+        };
+        lcmdb = scat:lcmdb,b:"\"";
+        lcmdb = scat:lcmdb,b:baselib;
+        lcmdb = scat:lcmdb,b:"/libls_baselib.lslib\" \"";
+        lcmdb = scat:lcmdb,b:baselib;
+        lcmdb = scat:lcmdb,b:"/libls_platform.lslib\" -Wl,-rpath,\"";
+        lcmdb = scat:lcmdb,b:rootbuf;
+        lcmdb = scat:lcmdb,b:"\" -Wl,-rpath,\"";
+        lcmdb = scat:lcmdb,b:baselib;
+        lcmdb = scat:lcmdb,b:"\" -o \"";
+        lcmdb = scat:lcmdb,b:bin_pb;
+        lcmdb = scat:lcmdb,b:"\" 2>&1 | grep -iv 'ld: warning' | head -3";
+        ls_plat_store64:(shbuf + 16),v:lcmdb;
+        ls_bit64 splb = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+        ls_bit64 lrcb = 1;
+        or (splb > 0) {
+            ls_bit64 sblb = ls_alloc_p:8;
+            ls_plat_waitpid:splb,status:sblb,opts:0;
+            ls_bit64 svlb = ls_plat_load64:sblb;
+            lrcb = (svlb / 256) % 256;
+        };
+        ls_bit64 fdbb2 = ls_open:bin_pb,flags:0,mode:0;
+        or (lrcb != 0 || fdbb2 < 0) {
+            out:"  ✘ [B] L"; pint:k; outln:" 链接失败";
+            b_ok = 0;
+            k = 5;
+        };
+        or (fdbb2 >= 0) { ls_close:fdbb2; };
+
+        or (b_ok == 1) {
+            ls_bit64 chmb = "chmod +x \"";
+            chmb = scat:chmb,b:bin_pb;
+            chmb = scat:chmb,b:"\"";
+            ls_plat_store64:(shbuf + 16),v:chmb;
+            ls_bit64 spmb = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+            or (spmb > 0) { ls_bit64 sbmy = ls_alloc_p:8; ls_plat_waitpid:spmb,status:sbmy,opts:0; };
+
+            out:"  ✔ [B] L"; pint:k; out:" 完成  aszb="; pint:aszb; outln:"";
+            cur_bin = bin_pb;
+            or (k == 3) { b3s = asm_pb; b3bin = bin_pb; };
+            or (k == 4) {
+                ls_bit64 ccmdx = "cmp -s \"";
+                ccmdx = scat:ccmdx,b:b3s;
+                ccmdx = scat:ccmdx,b:"\" \"";
+                ccmdx = scat:ccmdx,b:asm_pb;
+                ccmdx = scat:ccmdx,b:"\"";
+                ls_plat_store64:(shbuf + 16),v:ccmdx;
+                ls_bit64 spc2b = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+                ls_bit64 crc2b = 1;
+                or (spc2b > 0) {
+                    ls_bit64 sbc2b = ls_alloc_p:8;
+                    ls_plat_waitpid:spc2b,status:sbc2b,opts:0;
+                    ls_bit64 svc2b = ls_plat_load64:sbc2b;
+                    crc2b = (svc2b / 256) % 256;
+                };
+                or (crc2b == 0) { outln:"  ✔ [B] 收敛：L3.s == L4.s"; };
+                or (crc2b != 0) { outln:"  ✘ [B] 未收敛：L3.s != L4.s"; b_ok = 0; };
+            };
+        };
+    };
+    k = k + 1;
+};
+
+// ============================================================
+// 汇编对拍
+// ============================================================
+outln:"######## 汇编对拍 ########";
+or (a_ok == 0 || b_ok == 0) {
+    outln:"  ⊘ 链构建失败，跳过汇编对拍";
+    fail = 1;
+};
+or (a_ok == 1 && b_ok == 1) {
+    ls_bit64 ccmp_asm3 = "cmp -s \"";
+    ccmp_asm3 = scat:ccmp_asm3,b:a3s;
+    ccmp_asm3 = scat:ccmp_asm3,b:"\" \"";
+    ccmp_asm3 = scat:ccmp_asm3,b:b3s;
+    ccmp_asm3 = scat:ccmp_asm3,b:"\"";
+    ls_plat_store64:(shbuf + 16),v:ccmp_asm3;
+    ls_bit64 spc3 = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+    ls_bit64 crc3 = 1;
+    or (spc3 > 0) {
+        ls_bit64 sbc3 = ls_alloc_p:8;
+        ls_plat_waitpid:spc3,status:sbc3,opts:0;
+        ls_bit64 svc3 = ls_plat_load64:sbc3;
+        crc3 = (svc3 / 256) % 256;
+    };
+    or (crc3 == 0) { outln:"  ✔ A_L3.s == B_L3.s"; };
+    or (crc3 != 0) { outln:"  ✘ A_L3.s != B_L3.s"; fail = 1; };
+
+    ls_bit64 ccmd4 = "cmp -s \"";
+    ccmd4 = scat:ccmd4,b:a3s;
+    // L4 compare: use L4 asm path = tmpdir/A_L4.s and /B_L4.s
+    ls_bit64 a4p = scat:tmpdir,b:"/A_L4.s";
+    ls_bit64 b4p = scat:tmpdir,b:"/B_L4.s";
+    ls_bit64 ccmd5 = "cmp -s \"";
+    ccmd5 = scat:ccmd5,b:a4p;
+    ccmd5 = scat:ccmd5,b:"\" \"";
+    ccmd5 = scat:ccmd5,b:b4p;
+    ccmd5 = scat:ccmd5,b:"\"";
+    ls_plat_store64:(shbuf + 16),v:ccmd5;
+    ls_bit64 spc5 = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+    ls_bit64 crc5 = 1;
+    or (spc5 > 0) {
+        ls_bit64 sbc5 = ls_alloc_p:8;
+        ls_plat_waitpid:spc5,status:sbc5,opts:0;
+        ls_bit64 svc5 = ls_plat_load64:sbc5;
+        crc5 = (svc5 / 256) % 256;
+    };
+    or (crc5 == 0) { outln:"  ✔ A_L4.s == B_L4.s"; };
+    or (crc5 != 0) { outln:"  ✘ A_L4.s != B_L4.s"; fail = 1; };
+};
+
+// ============================================================
+// e2e 测试对拍
+// ============================================================
+outln:"######## e2e 测试对拍 ########";
+or (skip_tests == 1) {
+    outln:"  ⊘ --skip-tests，跳过 e2e";
+};
+or (skip_tests == 0 && fail != 0) {
+    outln:"  ⊘ 链构建失败/对拍失败，跳过 e2e";
+};
+or (skip_tests == 0 && fail == 0) {
+    ls_bit64 tests_dir = scat:rootbuf,b:"/tests";
+    ls_bit64 e2e_sh = scat:tests_dir,b:"/e2e/run_tests.sh";
+    ls_bit64 e2e_a = scat:tmpdir,b:"/e2e_A.txt";
+    ls_bit64 e2e_b = scat:tmpdir,b:"/e2e_B.txt";
+
+    ls_bit64 ec1 = "cd \"";
+    ec1 = scat:ec1,b:rootbuf;
+    ec1 = scat:ec1,b:"\" && LSC_OVERRIDE=\"";
+    ec1 = scat:ec1,b:a3bin;
+    ec1 = scat:ec1,b:"\" bash \"";
+    ec1 = scat:ec1,b:e2e_sh;
+    ec1 = scat:ec1,b:"\" > \"";
+    ec1 = scat:ec1,b:e2e_a;
+    ec1 = scat:ec1,b:"\" 2>&1";
+    ls_plat_store64:(shbuf + 16),v:ec1;
+    ls_bit64 spe1 = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+    or (spe1 > 0) { ls_bit64 sbe1 = ls_alloc_p:8; ls_plat_waitpid:spe1,status:sbe1,opts:0; };
+
+    ls_bit64 ec2 = "cd \"";
+    ec2 = scat:ec2,b:rootbuf;
+    ec2 = scat:ec2,b:"\" && LSC_OVERRIDE=\"";
+    ec2 = scat:ec2,b:b3bin;
+    ec2 = scat:ec2,b:"\" bash \"";
+    ec2 = scat:ec2,b:e2e_sh;
+    ec2 = scat:ec2,b:"\" > \"";
+    ec2 = scat:ec2,b:e2e_b;
+    ec2 = scat:ec2,b:"\" 2>&1";
+    ls_plat_store64:(shbuf + 16),v:ec2;
+    ls_bit64 spe2 = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+    or (spe2 > 0) { ls_bit64 sbe2 = ls_alloc_p:8; ls_plat_waitpid:spe2,status:sbe2,opts:0; };
+
+    // 比对：分别 grep 出 PASS/FAIL/SKIP 行，diff -q 比（避 shell 引号/进程替换）
+    ls_bit64 d1 = "LC_ALL=en_US.UTF-8 grep -E '^(PASS|FAIL|SKIP)' \"";
+    d1 = scat:d1,b:e2e_a;
+    d1 = scat:d1,b:"\" > \"";
+    ls_bit64 fA = scat:tmpdir,b:"/e2e_Alines.txt";
+    ls_bit64 fB = scat:tmpdir,b:"/e2e_Blines.txt";
+    d1 = scat:d1,b:fA;
+    d1 = scat:d1,b:"\"";
+    ls_plat_store64:(shbuf + 16),v:d1;
+    ls_bit64 spd1 = ls_plat_spawn:"/bin/bash", argv:shbuf, envp:0;
+    or (spd1 > 0) { ls_bit64 sbd1 = ls_alloc_p:8; ls_plat_waitpid:spd1,status:sbd1,opts:0; };
+
+    ls_bit64 d2 = "LC_ALL=en_US.UTF-8 grep -E '^(PASS|FAIL|SKIP)' \"";
+    d2 = scat:d2,b:e2e_b;
+    d2 = scat:d2,b:"\" > \"";
+    d2 = scat:d2,b:fB;
+    d2 = scat:d2,b:"\"";
+    ls_plat_store64:(shbuf + 16),v:d2;
+    ls_bit64 spd2 = ls_plat_spawn:"/bin/bash", argv:shbuf, envp:0;
+    or (spd2 > 0) { ls_bit64 sbd2 = ls_alloc_p:8; ls_plat_waitpid:spd2,status:sbd2,opts:0; };
+
+    ls_bit64 d3 = "diff -q \"";
+    d3 = scat:d3,b:fA;
+    d3 = scat:d3,b:"\" \"";
+    d3 = scat:d3,b:fB;
+    d3 = scat:d3,b:"\" > /dev/null";
+    ls_plat_store64:(shbuf + 16),v:d3;
+    ls_bit64 spe3 = ls_plat_spawn:"/bin/sh", argv:shbuf, envp:0;
+    ls_bit64 crc6 = 1;
+    or (spe3 > 0) {
+        ls_bit64 sbe3 = ls_alloc_p:8;
+        ls_plat_waitpid:spe3,status:sbe3,opts:0;
+        ls_bit64 sve3 = ls_plat_load64:sbe3;
+        crc6 = (sve3 / 256) % 256;
+    };
+    or (crc6 == 0) { outln:"  ✔ 两路径逐条结果完全一致"; };
+    or (crc6 != 0) { outln:"  ✘ 两路径测试结果不一致"; fail = 1; };
+};
+
+outln:"============================================";
+or (fail == 0) { outln:"  ✅ 双编译器完全对齐"; };
+or (fail != 0) { outln:"  ❌ 存在不一致（见上）"; };
+outln:"============================================";
+
+ls_exit:fail;
+return 0;

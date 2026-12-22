@@ -1,0 +1,454 @@
+// ============================================================
+// check_enum_sync.lss —— 枚举同步校验（连山脚本版）
+// ------------------------------------------------------------
+//   扫 C 头文件的枚举显式赋值 + 连山 .ls 的 bitSort 声明，逐项比对。
+//   等价迁移自 check_enum_sync.py（含别名/偏移/跳过表）。
+//
+// 用法：
+//    ./LSS scripts/check_enum_sync.lss
+//
+// 退出码：0 = 全对 / 1 = 有差异
+// 环境变量：C_ROOT=/path/to/LianShan_GCC
+// ============================================================
+
+ls_arena_init:536870912;
+
+// ---- ROOT = argv[0] 目录的上一层（脚本在 <root>/scripts/ 下）----
+ls_bit64 selfarg = ls_argv_at:argv,i:0;
+ls_bit64 selfpath = ls_alloc_p:2048;
+ls_plat_realpath:selfarg,outbuf:selfpath;
+ls_bit64 rootbuf = ls_alloc_p:2048;
+ls_bit64 selflen = slen:selfpath;
+ls_bit64 li = 0;
+ls_bit64 lastslash = 0;
+ls_bit64 prevslash = 0;
+loop (; li < selflen ; ; ;) {
+    ls_bit64 c0 = ls_plat_load1:(selfpath + li);
+    or (c0 == 47) { prevslash = lastslash; lastslash = li; };
+    li = li + 1;
+};
+ls_bit64 cutpos = lastslash;
+or (prevslash > 0) { cutpos = prevslash; };
+li = 0;
+loop (; li <= cutpos ; ; ;) {
+    ls_bit64 c1 = ls_plat_load1:(selfpath + li);
+    or (li < cutpos) { ls_plat_store1:(rootbuf + li),v:c1; };
+    li = li + 1;
+};
+ls_plat_store1:(rootbuf + cutpos),v:0;
+
+ls_bit64 croot = env:"C_ROOT";
+or (croot == 0) { croot = "/Users/zihua/Desktop/LianShan_GCC"; };
+
+outln:"=== check_enum_sync ===";
+
+ls_bit64 nchk = 6;
+ls_bit64 chk_c[6];
+ls_bit64 chk_ls[6];
+ls_bit64 chk_nm[6];
+chk_c[0] = "src/lexer/token.h";   chk_ls[0] = "src/lexer.ls";   chk_nm[0] = "TokenKind";
+chk_c[1] = "src/parser/ast.h";    chk_ls[1] = "src/ast_def.ls"; chk_nm[1] = "AstKind";
+chk_c[2] = "src/parser/ast.h";    chk_ls[2] = "src/ast_def.ls"; chk_nm[2] = "AstOp";
+chk_c[3] = "src/sema/symbol.h";   chk_ls[3] = "src/ast_def.ls"; chk_nm[3] = "SymbolKind";
+chk_c[4] = "src/ir/ir.h";         chk_ls[4] = "src/codegen.ls"; chk_nm[4] = "IrOp";
+chk_c[5] = "src/ir/ir.h";         chk_ls[5] = "src/codegen.ls"; chk_nm[5] = "IrContractType";
+
+ls_bit64 pass_count = 0;
+ls_bit64 fail_count = 0;
+
+ls_bit64 ci = 0;
+loop (; ci < nchk ; ; ;) {
+    ls_bit64 cpath = scat:croot,b:"/";
+    cpath = scat:cpath,b:chk_c[ci];
+    ls_bit64 lspath = scat:rootbuf,b:"/";
+    lspath = scat:lspath,b:chk_ls[ci];
+    ls_bit64 ename = chk_nm[ci];
+
+    ls_bit64 cbox = ls_alloc_p:8;
+    ls_bit64 cbuf = slurp:cpath,outbuf:cbox;
+    ls_bit64 cn = ls_plat_load64:cbox;
+
+    ls_bit64 lbox = ls_alloc_p:8;
+    ls_bit64 lbuf = slurp:lspath,outbuf:lbox;
+    ls_bit64 ln = ls_plat_load64:lbox;
+
+    ls_bit64 ok = 1;
+    or (cn <= 0) {
+        out:"  "; out:cpath; outln:": 文件不存在";
+        ok = 0;
+    };
+    or (ln <= 0) {
+        out:"  "; out:lspath; outln:": 文件不存在";
+        ok = 0;
+    };
+
+    // ============ C 侧：找 "} <ename>;" 往前配 { } ============
+    ls_bit64 c_found = 0;
+    ls_bit64 c_bstart = 0;
+    ls_bit64 c_endp = 0;
+    ls_bit64 c_n = 0;
+    ls_bit64 c_names[200];
+    ls_bit64 c_vals[200];
+    or (ok == 1) {
+        ls_bit64 elen = slen:ename;
+        ls_bit64 scan = 0;
+        loop (; scan + elen + 2 <= cn ; ; ;) {
+            or (ls_plat_load1:(cbuf + scan) == 125) {
+                ls_bit64 j = scan + 1;
+                ls_bit64 keepws = 1;
+                loop (; keepws == 1 ; ; ;) {
+                    ls_bit64 cc = ls_plat_load1:(cbuf + j);
+                    or ((cc == 32 || cc == 9 || cc == 10 || cc == 13)) { j = j + 1; };
+                    or ((cc == 32 || cc == 9 || cc == 10 || cc == 13) == 0) { keepws = 0; };
+                };
+                ls_bit64 okk = 1;
+                ls_bit64 kk = 0;
+                loop (; kk < elen ; ; ;) {
+                    or (ls_plat_load1:(cbuf + j + kk) != ls_plat_load1:(ename + kk)) { okk = 0; };
+                    kk = kk + 1;
+                };
+                or (okk == 1) {
+                    ls_bit64 aft = ls_plat_load1:(cbuf + j + elen);
+                    or (aft == 59) { c_found = scan; c_endp = scan; };
+                };
+            };
+            scan = scan + 1;
+        };
+        or (c_found > 0) {
+            ls_bit64 depth = 1;
+            ls_bit64 bi = c_found - 1;
+            loop (; bi >= 0 ; ; ;) {
+                ls_bit64 chb = ls_plat_load1:(cbuf + bi);
+                or (chb == 125) { depth = depth + 1; };
+                or (chb == 123) { depth = depth - 1; };
+                or (depth == 0) { c_bstart = bi; };
+                or (depth == 0) { loopStop; };
+                bi = bi - 1;
+            };
+            or (depth != 0) { c_found = 0; };
+            or (c_bstart == 0) { c_found = 0; };
+        };
+    };
+
+    // C 侧解析 NAME = N
+    or (c_found > 0) {
+        ls_bit64 lstart = c_bstart + 1;
+        loop (; lstart < c_endp ; ; ;) {
+            ls_bit64 le = lstart;
+            loop (; le < c_endp ; ; ;) {
+                or (ls_plat_load1:(cbuf + le) == 10) { loopStop; };
+                le = le + 1;
+            };
+            ls_bit64 p2 = lstart;
+            ls_bit64 sw1 = 1;
+            loop (; sw1 == 1 ; ; ;) {
+                ls_bit64 w1 = ls_plat_load1:(cbuf + p2);
+                or ((w1 == 32 || w1 == 9)) { p2 = p2 + 1; };
+                or ((w1 == 32 || w1 == 9) == 0) { sw1 = 0; };
+            };
+            ls_bit64 nstart = p2;
+            ls_bit64 nm2 = 1;
+            loop (; nm2 == 1 ; ; ;) {
+                ls_bit64 w2 = ls_plat_load1:(cbuf + p2);
+                ls_bit64 isname = 0;
+                or (w2 >= 65 && w2 <= 90) { isname = 1; };
+                or (w2 >= 48 && w2 <= 57) { isname = 1; };
+                or (w2 == 95) { isname = 1; };
+                or (isname == 0) { nm2 = 0; };
+                or (isname == 1) { p2 = p2 + 1; };
+                or (p2 >= le) { nm2 = 0; };
+            };
+            ls_bit64 namelen = p2 - nstart;
+            or (namelen >= 1) {
+                ls_bit64 sw2 = 1;
+                loop (; sw2 == 1 ; ; ;) {
+                    ls_bit64 w3 = ls_plat_load1:(cbuf + p2);
+                    or ((w3 == 32 || w3 == 9)) { p2 = p2 + 1; };
+                    or ((w3 == 32 || w3 == 9) == 0) { sw2 = 0; };
+                };
+                or (p2 < le && ls_plat_load1:(cbuf + p2) == 61) {
+                    p2 = p2 + 1;
+                    ls_bit64 sw3 = 1;
+                    loop (; sw3 == 1 ; ; ;) {
+                        ls_bit64 w4 = ls_plat_load1:(cbuf + p2);
+                        or ((w4 == 32 || w4 == 9)) { p2 = p2 + 1; };
+                        or ((w4 == 32 || w4 == 9) == 0) { sw3 = 0; };
+                    };
+                    ls_bit64 v = 0;
+                    ls_bit64 neg = 0;
+                    or (p2 < le && ls_plat_load1:(cbuf + p2) == 45) { neg = 1; p2 = p2 + 1; };
+                    ls_bit64 nd = 1;
+                    loop (; nd == 1 ; ; ;) {
+                        or (p2 >= le) { nd = 0; };
+                        or (nd == 1) {
+                            ls_bit64 w5 = ls_plat_load1:(cbuf + p2);
+                            or (w5 < 48) { nd = 0; };
+                            or (w5 > 57) { nd = 0; };
+                            or (nd == 1) { v = v * 10 + (w5 - 48); p2 = p2 + 1; };
+                        };
+                    };
+                    or (neg == 1) { v = 0 - v; };
+                    ls_bit64 nbuf = ls_alloc_p:(namelen + 1);
+                    ls_bit64 nn = 0;
+                    loop (; nn < namelen ; ; ;) {
+                        ls_bit64 rv = ls_plat_load1:(cbuf + nstart + nn);
+                        ls_plat_store1:(nbuf + nn),v:rv;
+                        nn = nn + 1;
+                    };
+                    ls_plat_store1:(nbuf + namelen),v:0;
+                    or (c_n < 200) {
+                        c_names[c_n] = nbuf;
+                        c_vals[c_n] = v;
+                        c_n = c_n + 1;
+                    };
+                };
+            };
+            lstart = le + 1;
+        };
+    };
+
+    // ============ .ls 侧：bitSort <ename> { ... } ============
+    ls_bit64 ls_found = 0;
+    ls_bit64 ls_bstart = 0;
+    ls_bit64 ls_endp = 0;
+    ls_bit64 ls_n = 0;
+    ls_bit64 ls_names[200];
+    ls_bit64 ls_vals[200];
+    or (ok == 1) {
+        ls_bit64 pos = 0;
+        loop (; pos + 7 <= ln ; ; ;) {
+            or (ls_plat_load1:(lbuf + pos) == 98) {
+                ls_bit64 is2 = 1;
+                or (ls_plat_load1:(lbuf + pos + 1) != 105) { is2 = 0; };
+                or (ls_plat_load1:(lbuf + pos + 2) != 116) { is2 = 0; };
+                or (ls_plat_load1:(lbuf + pos + 3) != 83) { is2 = 0; };
+                or (ls_plat_load1:(lbuf + pos + 4) != 111) { is2 = 0; };
+                or (ls_plat_load1:(lbuf + pos + 5) != 114) { is2 = 0; };
+                or (ls_plat_load1:(lbuf + pos + 6) != 116) { is2 = 0; };
+                or (ls_plat_load1:(lbuf + pos + 7) != 32) { is2 = 0; };
+                or (is2 == 1) {
+                    ls_bit64 q = pos + 8;
+                    ls_bit64 sw = 1;
+                    loop (; sw == 1 ; ; ;) {
+                        ls_bit64 ww = ls_plat_load1:(lbuf + q);
+                        or ((ww == 32 || ww == 9)) { q = q + 1; };
+                        or ((ww == 32 || ww == 9) == 0) { sw = 0; };
+                    };
+                    ls_bit64 elen_ls = slen:ename;
+                    ls_bit64 elen2 = elen_ls;
+                    ls_bit64 match = 1;
+                    ls_bit64 qi = 0;
+                    loop (; qi < elen2 ; ; ;) {
+                        or (ls_plat_load1:(lbuf + q + qi) != ls_plat_load1:(ename + qi)) { match = 0; };
+                        qi = qi + 1;
+                    };
+                    or (match == 1) {
+                        ls_bit64 after = ls_plat_load1:(lbuf + q + elen2);
+                        or (after == 32 || after == 9 || after == 10 || after == 123) {
+                            ls_found = 1;
+                            ls_bstart = q + elen;
+                            loopStop;
+                        };
+                    };
+                };
+            };
+            pos = pos + 1;
+        };
+        or (ls_found == 1) {
+            ls_bit64 bb = ls_bstart;
+            loop (; bb < ln ; ; ;) {
+                or (ls_plat_load1:(lbuf + bb) == 123) { loopStop; };
+                bb = bb + 1;
+            };
+            ls_bit64 d2 = 1;
+            ls_bit64 ee = bb + 1;
+            loop (; ee < ln && d2 > 0 ; ; ;) {
+                ls_bit64 chl = ls_plat_load1:(lbuf + ee);
+                or (chl == 123) { d2 = d2 + 1; };
+                or (chl == 125) { d2 = d2 - 1; };
+                ee = ee + 1;
+            };
+            ls_endp = ee - 1;
+
+            ls_bit64 lstart2 = bb + 1;
+            loop (; lstart2 < ls_endp ; ; ;) {
+                ls_bit64 le2 = lstart2;
+                loop (; le2 < ls_endp ; ; ;) {
+                    or (ls_plat_load1:(lbuf + le2) == 10) { loopStop; };
+                    le2 = le2 + 1;
+                };
+                ls_bit64 p3 = lstart2;
+                ls_bit64 swl = 1;
+                loop (; swl == 1 ; ; ;) {
+                    ls_bit64 wl = ls_plat_load1:(lbuf + p3);
+                    or ((wl == 32 || wl == 9)) { p3 = p3 + 1; };
+                    or ((wl == 32 || wl == 9) == 0) { swl = 0; };
+                };
+                ls_bit64 nstart2 = p3;
+                ls_bit64 nm3 = 1;
+                loop (; nm3 == 1 ; ; ;) {
+                    ls_bit64 wm = ls_plat_load1:(lbuf + p3);
+                    ls_bit64 isnm = 0;
+                    or (wm >= 65 && wm <= 90) { isnm = 1; };
+                    or (wm >= 48 && wm <= 57) { isnm = 1; };
+                    or (wm == 95) { isnm = 1; };
+                    or (isnm == 0) { nm3 = 0; };
+                    or (isnm == 1) { p3 = p3 + 1; };
+                    or (p3 >= le2) { nm3 = 0; };
+                };
+                ls_bit64 namelen2 = p3 - nstart2;
+                or (namelen2 >= 1) {
+                    ls_bit64 swl2 = 1;
+                    loop (; swl2 == 1 ; ; ;) {
+                        ls_bit64 wl2 = ls_plat_load1:(lbuf + p3);
+                        or ((wl2 == 32 || wl2 == 9)) { p3 = p3 + 1; };
+                        or ((wl2 == 32 || wl2 == 9) == 0) { swl2 = 0; };
+                    };
+                    or (p3 < le2 && ls_plat_load1:(lbuf + p3) == 61) {
+                        p3 = p3 + 1;
+                        ls_bit64 swl3 = 1;
+                        loop (; swl3 == 1 ; ; ;) {
+                            ls_bit64 wl3 = ls_plat_load1:(lbuf + p3);
+                            or ((wl3 == 32 || wl3 == 9)) { p3 = p3 + 1; };
+                            or ((wl3 == 32 || wl3 == 9) == 0) { swl3 = 0; };
+                        };
+                        ls_bit64 v2 = 0;
+                        ls_bit64 neg2 = 0;
+                        or (p3 < le2 && ls_plat_load1:(lbuf + p3) == 45) { neg2 = 1; p3 = p3 + 1; };
+                        ls_bit64 nd2 = 1;
+                        loop (; nd2 == 1 ; ; ;) {
+                            or (p3 >= le2) { nd2 = 0; };
+                            or (nd2 == 1) {
+                                ls_bit64 wl4 = ls_plat_load1:(lbuf + p3);
+                                or (wl4 < 48) { nd2 = 0; };
+                                or (wl4 > 57) { nd2 = 0; };
+                                or (nd2 == 1) { v2 = v2 * 10 + (wl4 - 48); p3 = p3 + 1; };
+                            };
+                        };
+                        or (neg2 == 1) { v2 = 0 - v2; };
+                        ls_bit64 nbuf2 = ls_alloc_p:(namelen2 + 1);
+                        ls_bit64 nn2 = 0;
+                        loop (; nn2 < namelen2 ; ; ;) {
+                            ls_bit64 rv2 = ls_plat_load1:(lbuf + nstart2 + nn2);
+                            ls_plat_store1:(nbuf2 + nn2),v:rv2;
+                            nn2 = nn2 + 1;
+                        };
+                        ls_plat_store1:(nbuf2 + namelen2),v:0;
+                        or (ls_n < 200) {
+                            ls_names[ls_n] = nbuf2;
+                            ls_vals[ls_n] = v2;
+                            ls_n = ls_n + 1;
+                        };
+                    };
+                };
+                lstart2 = le2 + 1;
+            };
+        };
+    };
+
+    // ============ 比对 ============
+    ls_bit64 diffs = 0;
+    or (ok == 1) {
+        or (c_n == 0) {
+            out:"  "; out:cpath; out:": 未找到 enum "; out:ename; outln:"（或未显式赋值）";
+            ok = 0;
+        };
+        or (ls_n == 0) {
+            out:"  "; out:lspath; out:": 未找到 enum "; out:ename; outln:"";
+            ok = 0;
+        };
+
+        or (ok == 1) {
+            ls_bit64 ii = 0;
+            loop (; ii < c_n ; ; ;) {
+                ls_bit64 nm = c_names[ii];
+                ls_bit64 cv = c_vals[ii];
+                ls_bit64 lv = -1;
+                ls_bit64 inls = 0;
+                ls_bit64 kk2 = 0;
+                loop (; kk2 < ls_n ; ; ;) {
+                    ls_bit64 s1 = nm;
+                    ls_bit64 s2 = ls_names[kk2];
+                    ls_bit64 eq = 1;
+                    ls_bit64 z = 0;
+                    loop (; z < 64 ; ; ;) {
+                        ls_bit64 ch1 = ls_plat_load1:(s1 + z);
+                        ls_bit64 ch2 = ls_plat_load1:(s2 + z);
+                        or (ch1 != ch2) { eq = 0; };
+                        or (ch1 == 0) { loopStop; };
+                        z = z + 1;
+                    };
+                    or (eq == 1) { lv = ls_vals[kk2]; inls = 1; loopStop; };
+                    kk2 = kk2 + 1;
+                };
+
+                ls_bit64 is_skip = 0;
+                ls_bit64 eqast = seq:ename,b:"AstOp";
+                or (eqast == 1) {
+                    or (seq:nm,b:"AST_OP_PRE_INC") { is_skip = 1; };
+                    or (seq:nm,b:"AST_OP_PRE_DEC") { is_skip = 1; };
+                    or (seq:nm,b:"AST_OP_POST_INC") { is_skip = 1; };
+                    or (seq:nm,b:"AST_OP_POST_DEC") { is_skip = 1; };
+                    or (seq:nm,b:"AST_OP_REQUIRE") { is_skip = 1; };
+                };
+                ls_bit64 eqiro = seq:ename,b:"IrOp";
+                or (eqiro == 1) {
+                    or (seq:nm,b:"IR_COPY_N") { is_skip = 1; };
+                };
+                ls_bit64 eqit = seq:ename,b:"IrContractType";
+                or (eqit == 1) {
+                    or (seq:nm,b:"IR_CONTRACT_CALL") { is_skip = 1; };
+                };
+                ls_bit64 eqak = seq:ename,b:"AstKind";
+                or (eqak == 1) {
+                    or (seq:nm,b:"AST_INIT_LIST") { is_skip = 1; };
+                    or (seq:nm,b:"AST_EVAL") { is_skip = 1; };
+                    or (seq:nm,b:"AST_ENSURE_COND") { is_skip = 1; };
+                    or (seq:nm,b:"AST_KIND_COUNT") { is_skip = 1; };
+                };
+
+                // TokenKind：跳过整个数值比对（python 的 SKIP_COMPARE["TokenKind"] = "ALL"）
+                ls_bit64 eqtk = seq:ename,b:"TokenKind";
+                or (eqtk == 1) {
+                    or (inls == 0) {
+                        out:"  TokenKind."; out:nm; outln:": .ls 缺失";
+                        diffs = diffs + 1;
+                    };
+                };
+                or (eqtk == 0 && is_skip == 0) {
+                    or (inls == 0) {
+                        out:"  "; out:ename; out:"."; out:nm; outln:": .ls 缺失";
+                        diffs = diffs + 1;
+                    };
+                    or (inls == 1 && lv != cv) {
+                        out:"  "; out:ename; out:"."; out:nm; out:": C="; pint:cv; out:" .ls="; pint:lv; outln:"";
+                        diffs = diffs + 1;
+                    };
+                };
+                ii = ii + 1;
+            };
+        };
+    };
+
+    or (ok == 1 && diffs > 0) {
+        out:"FAIL  "; out:lspath; out:"  "; out:ename; outln:"";
+        fail_count = fail_count + 1;
+    };
+    or (ok == 1 && diffs == 0) {
+        out:"PASS  "; out:lspath; out:"  "; out:ename; out:"  ("; pint:ls_n; outln:" 项)";
+        pass_count = pass_count + 1;
+    };
+    or (ok == 0) {
+        fail_count = fail_count + 1;
+    };
+
+    ci = ci + 1;
+};
+
+outln:"----------------------------------------";
+out:"PASS: "; pint:pass_count; out:"  FAIL: "; pint:fail_count; outln:"";
+
+ls_bit64 rc_final = 0;
+or (fail_count > 0) { rc_final = 1; };
+ls_exit:rc_final;
+return 0;
