@@ -70,10 +70,15 @@ ls_bit64 p_build = scat:rootbuf,b:"/build";
 ls_bit64 p_t4 = scat:p_build,b:"/LSC4";
 ls_bit64 p_gcc = scat:rootbuf,b:"/bin/GCC_ls_bin";
 ls_bit64 p_bin0 = scat:p_build,b:"/LSC";
-ls_bit64 p_ctor = scat:rootbuf,b:"/ctor_sentinel.s";
+ls_bit64 p_ctor = scat:p_build,b:"/ctor_sentinel.o";
 ls_bit64 p_baselib_lslib = scat:rootbuf,b:"/lib/libls_baselib.lslib";
 ls_bit64 p_platform_lslib = scat:rootbuf,b:"/lib/libls_platform.lslib";
 ls_bit64 p_libdir = scat:rootbuf,b:"/lib";
+ls_bit64 p_lsl = scat:rootbuf,b:"/bin/LSL";
+ls_bit64 p_lsr = scat:p_build,b:"/start_lslink.o";
+ls_bit64 p_lsr_s = scat:rootbuf,b:"/libs/start_lslink.s";
+ls_bit64 p_ctor_src = scat:rootbuf,b:"/ctor_sentinel.ls";
+ls_bit64 p_lsa = scat:rootbuf,b:"/bin/LSA";
 
 out:"ROOT="; outln:rootbuf;
 
@@ -90,6 +95,31 @@ ls_plat_store64:(avbuf + 16),v:cmd;
 ls_plat_store64:(avbuf + 24),v:0;
 ls_bit64 sp_mk = ls_plat_spawn:"/bin/sh", argv:avbuf, envp:0;
 or (sp_mk > 0) { ls_bit64 sbm = ls_alloc_p:8; ls_plat_waitpid:sp_mk,status:sbm,opts:0; };
+
+// 预编 ctor 哨兵：ctor_sentinel.ls → JSON（GCC_ls_bin）→ ctor_sentinel.o（LSA）
+//   （LSL 链需要 .o 形态的哨兵；原 clang 链直接用 .s，改 LSL 后必经 LSA）
+cmd = "cd \"";
+cmd = scat:cmd,b:p_build;
+cmd = scat:cmd,b:"\" && cp -f \"";
+cmd = scat:cmd,b:p_ctor_src;
+cmd = scat:cmd,b:"\" . && /usr/bin/env \"";
+cmd = scat:cmd,b:p_gcc;
+cmd = scat:cmd,b:"\" ctor_sentinel.ls --module-dir . -S -o ctor_sentinel.s >/dev/null 2>&1 && \"";
+cmd = scat:cmd,b:p_lsa;
+cmd = scat:cmd,b:"\" libls_platform.json -o ctor_sentinel.o >/dev/null 2>&1";
+ls_plat_store64:(avbuf + 16),v:cmd;
+ls_bit64 sp_ct = ls_plat_spawn:"/bin/sh", argv:avbuf, envp:0;
+or (sp_ct > 0) { ls_bit64 sbc = ls_alloc_p:8; ls_plat_waitpid:sp_ct,status:sbc,opts:0; };
+
+// 预编 LSL 启动入口：libs/start_lslink.s → build/start_lslink.o
+cmd = "/usr/bin/clang -c \"";
+cmd = scat:cmd,b:p_lsr_s;
+cmd = scat:cmd,b:"\" -o \"";
+cmd = scat:cmd,b:p_lsr;
+cmd = scat:cmd,b:"\" >/dev/null 2>&1";
+ls_plat_store64:(avbuf + 16),v:cmd;
+ls_bit64 sp_lsr = ls_plat_spawn:"/bin/sh", argv:avbuf, envp:0;
+or (sp_lsr > 0) { ls_bit64 sbsr = ls_alloc_p:8; ls_plat_waitpid:sp_lsr,status:sbsr,opts:0; };
 
 // ============================================================
 // 1~5. 五级自举
@@ -176,11 +206,24 @@ loop (; step_i <= 5 ; ; ;) {
             };
         };
 
-        // ⑤ clang 链
-        cmd = "/usr/bin/clang -o \"";
-        cmd = scat:cmd,b:p_out;
-        cmd = scat:cmd,b:"\" -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \"";
+        // ⑤ clang -c（.s → .o）→ LSL 链（.o → 可执行）
+        ls_bit64 asm_o = scat:p_out,b:".o";
+        cmd = "/usr/bin/clang -c \"";
         cmd = scat:cmd,b:asm_p;
+        cmd = scat:cmd,b:"\" -o \"";
+        cmd = scat:cmd,b:asm_o;
+        cmd = scat:cmd,b:"\" 2>&1 | grep -iv 'ld: warning' | head -3 >/dev/null";
+        ls_plat_store64:(avbuf + 16),v:cmd;
+        ls_bit64 spc = ls_plat_spawn:"/bin/sh", argv:avbuf, envp:0;
+        or (spc > 0) { ls_bit64 sbc0 = ls_alloc_p:8; ls_plat_waitpid:spc,status:sbc0,opts:0; };
+
+        // LSL 链：.o + start_lslink.o + [ctor 哨兵] + 两 .lslib → 可执行
+        cmd = "\"";
+        cmd = scat:cmd,b:p_lsl;
+        cmd = scat:cmd,b:"\" \"";
+        cmd = scat:cmd,b:asm_o;
+        cmd = scat:cmd,b:"\" \"";
+        cmd = scat:cmd,b:p_lsr;
         cmd = scat:cmd,b:"\" ";
         or (has_ctor == 0) {
             cmd = scat:cmd,b:"\"";
@@ -191,10 +234,8 @@ loop (; step_i <= 5 ; ; ;) {
         cmd = scat:cmd,b:p_baselib_lslib;
         cmd = scat:cmd,b:"\" \"";
         cmd = scat:cmd,b:p_platform_lslib;
-        cmd = scat:cmd,b:"\" -Wl,-rpath,\"";
-        cmd = scat:cmd,b:p_libdir;
-        cmd = scat:cmd,b:"\" -Wl,-rpath,\"";
-        cmd = scat:cmd,b:p_baselib;
+        cmd = scat:cmd,b:"\" -o \"";
+        cmd = scat:cmd,b:p_out;
         cmd = scat:cmd,b:"\" 2>&1 | grep -iv 'ld: warning' | head -3 >/dev/null";
         ls_plat_store64:(avbuf + 16),v:cmd;
         ls_bit64 sp2 = ls_plat_spawn:"/bin/sh", argv:avbuf, envp:0;
