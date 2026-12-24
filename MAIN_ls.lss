@@ -389,6 +389,36 @@ or (dry != 1) {
     };
 };
 
+// ============================================================
+// 6.5 对拍（§六.2 验收）：.lsa 路线 vs JSON 路线 三栏一致
+//     scripts/cmp_lsa_route.sh rc=0 才算通过；不一致 → all_green=0（不让流水线绿）
+// ============================================================
+or (dry == 1) {
+    outln:"   [dry] 跳过对拍";
+}
+or (dry != 1) {
+    out:""; outln:"";
+    outln:"########## 6.5/8 对拍：.lsa 路线 vs JSON 路线 ##########";
+    cmd = "bash \"";
+    cmd = scat:cmd,b:rootbuf;
+    cmd = scat:cmd,b:"/scripts/cmp_lsa_route.sh\" > /tmp/lsc_lss_cmp.log 2>&1; echo $? > /tmp/lsc_lss_cmp.rc";
+    ls_plat_store64:(avbuf + 16),v:cmd;
+    ls_bit64 csp = ls_plat_spawn:"/bin/sh", argv:avbuf, envp:0;
+    or (csp > 0) { ls_bit64 csb = ls_alloc_p:8; ls_plat_waitpid:csp,status:csb,opts:0; };
+    ls_bit64 cbox = ls_alloc_p:8;
+    ls_bit64 cbuf = slurp:"/tmp/lsc_lss_cmp.rc",outbuf:cbox;
+    ls_bit64 cn = ls_plat_load64:cbox;
+    ls_bit64 crc = 1;
+    or (cn > 0) { crc = atoi:cbuf; };
+    or (crc != 0) {
+        all_green = 0;
+        outln:"   ⚠️ 对拍不一致（见 /tmp/lsc_lss_cmp.log）";
+    };
+    or (crc == 0) {
+        outln:"   ✅ 对拍三栏一致（__text / __lsfinger / 符号名）";
+    };
+};
+
 or (dry == 1) {
     outln:"   [dry] 不执行测试，到此结束。";
     return 0;

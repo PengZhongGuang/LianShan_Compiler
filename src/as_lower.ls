@@ -37,6 +37,8 @@ const ls_bit64 AL_NONE = 0xFFFFFFFFFFFFFFFF;
 // ===== 运行时依赖 =====
 extern ls_bit64 ls_plat_store1:(ls_bit64)p,(ls_bit64)v;
 extern ls_bit64 ls_plat_load1:(ls_bit64)p;
+// ★ 2026-12-24：ir.ls 的 asm_prog 内容哈希要读 8 字节槽（import as_lower 带过去）
+extern ls_bit64 ls_plat_load64:(ls_bit64)p;
 
 // AsInst 记录尺寸（槽数 / 字节数）
 // 6 + 4*10 = 46 槽
@@ -989,5 +991,187 @@ open ls_bit64  as_emit_json:(ls_bit64 *)app,apn:(ls_bit64 *)apn,fnp:(ls_bit64 *)
     };
     al_wlit:fd,lit:ls_lit23;
     ls_close:fd;
+    return 0;
+}
+
+// ============================================================
+// §6 as_emit_lsa —— 定案 B（2026-12-23）：把 asm_prog 序列化成 .lsa 文本
+//   （连山汇编源码：普通连山函数 + 指令调用语句，定案 D/G/I/J）
+//   写出的文本交给 LSA（.lsa 吃法 或 stdin 管道吃法）
+// ============================================================
+
+// 写 64 位无符号十进制到 fd（0 -> "0"）
+ls_bit64  al_wu64:(ls_bit64)fd,v0:(ls_bit64)v0{
+    or (v0 == 0) { ls_bit64 zz = as_lit:"0"; al_wlit:fd,lit:zz; return 0; };
+    ls_bit64 tb = ls_alloc:32;
+    ls_bit64 n = 0;
+    ls_bit64 v = v0;
+    loop (; v > 0 ; ; ;) {
+        ls_bit64 dd = v % 10;
+        ls_bit64 cv = 48 + dd;
+        ls_plat_store1:(tb + n),v:cv;
+        n = n + 1;
+        v = v / 10;
+    };
+    ls_bit64 i = 0;
+    loop (; i < n ; i = i + 1 ;0;) {
+        ls_bit64 idx = n - 1 - i;
+        ls_print_str_fd:fd,buf:(tb + idx),len:1;
+    };
+    return 0;
+}
+
+// 写有符号立即数（负号 + 十进制）
+ls_bit64  al_wint_lsa:(ls_bit64)fd,v0:(ls_bit64)v0{
+    ls_bit64 v = v0;
+    ls_bit64 _hi = 9223372036854775808;
+    or (v >= _hi) {
+        ls_bit64 mns = as_lit:"-"; al_wlit:fd,lit:mns;
+        v = 0 - v;
+    };
+    al_wu64:fd,v0:v;
+    return 0;
+}
+
+// 一个操作数 → .lsa 片段（- 记：label:val 绑定式 / 裸操作数）
+//   返回 0 成功
+ls_bit64  al_lsa_operand:(ls_bit64)fd,op:(ls_bit64)op,label:(ls_bit64)lbl{
+    ls_bit64 ls_c1 = as_lit:"a:";
+    ls_bit64 ls_c2 = as_lit:"b:";
+    ls_bit64 *o[] = op;
+    ls_bit64 kd = o[0];
+    al_wlit:fd,lit:lbl;
+    or (kd == 1) {
+        // o[2]/o[3] 是寄存器名 ptr/len（同 JSON 路线；不是编号）
+        al_w:fd,ptr:o[2],len:o[3];
+        return 0;
+    };
+    or (kd == 2) {
+        al_wint_lsa:fd,v0:o[1];
+        return 0;
+    };
+    or (kd == 3) {
+        // 符号：原样写名字（.Lxxx / _xxx）
+        al_w:fd,ptr:o[2],len:o[3];
+        return 0;
+    };
+    or (kd == 4) {
+        // mem:base:XX, idx:YY, scale:8, disp:16  （或 mem:sym:xxx）
+        ls_bit64 mms = as_lit:"mem:"; al_wlit:fd,lit:mms;
+        or (o[8] != 0) {
+            ls_bit64 syms = as_lit:"sym:"; al_wlit:fd,lit:syms;
+            al_w:fd,ptr:o[8],len:o[9];
+            return 0;
+        };
+        ls_bit64 bsx = as_lit:"base:"; al_wlit:fd,lit:bsx;
+        or (o[4] != AL_NONE) {
+            ls_bit64 bn = as_reg_name_by_num:o[4],outlen_p:0;
+            al_wlit:fd,lit:bn;
+        };
+        or (o[5] != AL_NONE) {
+            ls_bit64 ixs = as_lit:", idx:"; al_wlit:fd,lit:ixs;
+            ls_bit64 in2 = as_reg_name_by_num:o[5],outlen_p:0;
+            al_wlit:fd,lit:in2;
+            ls_bit64 scs = as_lit:", scale:"; al_wlit:fd,lit:scs;
+            al_wint_lsa:fd,v0:o[6];
+        };
+        ls_bit64 dps = as_lit:", disp:"; al_wlit:fd,lit:dps;
+        al_wint_lsa:fd,v0:o[7];
+        return 0;
+    };
+    return 0;
+}
+
+// 整个 .lsa 出口：把带 asm_prog 的函数写成连山汇编源码
+//   out_path 为 0 时写 stdout(fd 1)（管道吃法）
+//   返回 0 成功 / 0-1 失败
+open ls_bit64  as_emit_lsa:(ls_bit64 *)app,apn:(ls_bit64 *)apn,fnp:(ls_bit64 *)fnp,fnl:(ls_bit64 *)fnl,n_total:(ls_bit64)n_total,module_name:(ls_bit64)module_name,out_path:(ls_bit64)out_path,bhp:(ls_bit64 *)bhp,out_fd:(ls_bit64)out_fd{
+    ls_bit64 *appp[] = app;
+    ls_bit64 *apnp[] = apn;
+    ls_bit64 *fnpp[] = fnp;
+    ls_bit64 *fnlp[] = fnl;
+    ls_bit64 *bhpp[] = bhp;
+
+    ls_bit64 reflow = 0;
+    ls_bit64 n_asm = 0;
+    ls_bit64 i = 0;
+    loop (; i < n_total ; i = i + 1 ;0;) {
+        or (appp[i] != 0) { n_asm = n_asm + 1; };
+    };
+    or (n_asm == 0) { return 0; };
+
+    ls_bit64 fd = 1;
+    or (out_fd != 0) {
+        // ★ 2026-12-23（定案 E/F）：直接写给定 fd（管道写端）——不落文件
+        fd = out_fd;
+        or (fd < 0) { return 0 - 1; };
+    } or (out_path != 0) {
+        fd = ls_open:out_path,flags:0x601,mode:420;
+        or (fd < 0) { return 0 - 1; };
+    };
+
+    ls_bit64 mds = as_lit:"module "; al_wlit:fd,lit:mds;
+    al_wlit:fd,lit:module_name;
+    ls_bit64 eos = as_lit:";\n"; al_wlit:fd,lit:eos;
+
+    ls_bit64 fi = 0;
+    loop (; fi < n_total ; fi = fi + 1 ;0;) {
+        or (appp[fi] != 0) {
+            // ★ 2026-12-23（定案 K）：函数体指纹（body_hash）走注释带过去
+            //   LSA 侧 as_lsa.ls:lsa_scan_hashes 按顺序认 `// @hash <十进制>`
+            ls_bit64 hs0 = as_lit:"// @hash "; al_wlit:fd,lit:hs0;
+            al_wu64:fd,v0:bhpp[fi];
+            ls_bit64 hse = as_lit:"\n"; al_wlit:fd,lit:hse;
+            ls_bit64 ots = as_lit:"open ls_bit64 "; al_wlit:fd,lit:ots;
+            // ★ 2026-12-23（定案 D）：.lsa 里函数名去掉 `FALSE_FUNC_ASSEMBLER_` 前缀
+            //   （.lsa 整份文件都是汇编函数，不需要前缀区分）
+            ls_bit64 _dnm = fnpp[fi];
+            ls_bit64 _dnl = fnlp[fi];
+            ls_bit64 _dpfx = as_lit:"FALSE_FUNC_ASSEMBLER_";
+            ls_bit64 _dis = 0;
+            or (_dnl >= 21) {
+                _dis = 1;
+                ls_bit64 _di = 0;
+                loop (; _di < 21 ; _di = _di + 1 ;0;) {
+                    ls_bit64 _d1 = ls_plat_load1:(_dnm + _di);
+                    ls_bit64 _d2 = ls_plat_load1:(_dpfx + _di);
+                    or ((_d1 & 255) != (_d2 & 255)) { _dis = 0; };
+                };
+            };
+            or (_dis == 1) { _dnm = _dnm + 21; _dnl = _dnl - 21; };
+            al_w:fd,ptr:_dnm,len:_dnl;
+            ls_bit64 obs = as_lit:":(){\n"; al_wlit:fd,lit:obs;
+            ls_bit64 prog = appp[fi];
+            ls_bit64 nn = apnp[fi];
+            ls_bit64 j = 0;
+            loop (; j < nn ; j = j + 1 ;0;) {
+                ls_bit64 ins = prog + (j * 368);
+                ls_bit64 *ip[] = ins;
+                ls_bit64 kd = ip[0];
+                ls_bit64 sps = as_lit:"    "; al_wlit:fd,lit:sps;
+                or (kd == 2) {
+                    al_wlit:fd,lit:ip[1];
+                    ls_bit64 ins_semi = as_lit:";\n"; al_wlit:fd,lit:ins_semi;
+                } or (1) {
+                    // 助记符名（ip[1]=name_ptr ip[2]=name_len）
+                    al_w:fd,ptr:ip[1],len:ip[2];
+                    ls_bit64 cmc = as_lit:":"; al_wlit:fd,lit:cmc;
+                    ls_bit64 k = 0;
+                    loop (; k < ip[3] ; k = k + 1 ;0;) {
+                        or (k > 0) { ls_bit64 cms = as_lit:", "; al_wlit:fd,lit:cms; };
+                        ls_bit64 op = ins + ((6 + k * 10) * 8);
+                        or (k == 0) {
+                            ls_bit64 la = as_lit:"a:"; al_lsa_operand:fd,op:op,label:la;
+                        } or (1) {
+                            ls_bit64 lbb = as_lit:"b:"; al_lsa_operand:fd,op:op,label:lbb;
+                        };
+                    };
+                    ls_bit64 st_semi = as_lit:";\n"; al_wlit:fd,lit:st_semi;
+                };
+            };
+            ls_bit64 cbs = as_lit:"}\n"; al_wlit:fd,lit:cbs;
+        };
+    };
+    or (out_path != 0) { ls_close:fd; };
     return 0;
 }

@@ -5601,6 +5601,10 @@ ls_bit64_symbol build_func:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
         };
         // ★ 2026-12-19（对齐 C 版）：伪函数也要指纹 —— asm_text 逐字节 FNV-1a；
         //   无 asm_text → 空体哨兵 0xFFFFFFFFFFFFFFFF（非 0）。
+        // ★ 2026-12-24（口径补全）：只有 asm_prog（指令伪函数写法，asm_text 恒空串）时
+        //   ——按 asm_prog 的内容逐字段 FNV-1a（kind/name/n_args/每个操作数的
+        //   kind+imm+sym+base+index+scale+disp+rip；**不含** line/col：那是位置信息）。
+        //   否则汇编函数的 hash 恒落 -1 哨兵 → 与 asm_text 路线/指纹段不一致。
         IrFuncSoA *bhfs = ib.funcs;
         ls_bit64 *bhatp[] = bhfs.asm_text_ptr;
         ls_bit64 *bhatl[] = bhfs.asm_text_len;
@@ -5616,6 +5620,95 @@ ls_bit64_symbol build_func:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
                 h_ff = h_ff * 1099511628211;
             };
             or (h_ff == 0) { h_ff = 0 - 1; };
+        } or (1) {
+            IrFuncSoA *apfs = ib.funcs;
+            ls_bit64 *ap_pp[] = apfs.asm_prog_ptr;
+            ls_bit64 *ap_nn[] = apfs.asm_prog_n;
+            or (ap_pp[fid_ff] != 0 && ap_nn[fid_ff] > 0) {
+                h_ff = 14695981039346656037;
+                ls_bit64 ai = 0;
+                loop (; ai < ap_nn[fid_ff] ; ai = ai + 1 ;0;) {
+                    ls_bit64 rec = ap_pp[fid_ff] + (ai * 368);
+                    // 槽 0=kind 1=name_ptr 2=name_len 3=n_args（4/5 = line/col 不进哈希）
+                    ls_bit64 kd = ls_plat_load64:(rec + 0);
+                    h_ff = h_ff ^ (kd & 255);
+                    h_ff = h_ff * 1099511628211;
+                    ls_bit64 npl = ls_plat_load64:(rec + 16);
+                    ls_bit64 npn = ls_plat_load64:(rec + 8);
+                    ls_bit64 kb = 0;
+                    loop (; kb < npl ; kb = kb + 1 ;0;) {
+                        ls_bit64 cb = ls_plat_load1:(npn + kb);
+                        h_ff = h_ff ^ (cb & 255);
+                        h_ff = h_ff * 1099511628211;
+                    };
+                    h_ff = h_ff ^ (npl & 255);
+                    h_ff = h_ff * 1099511628211;
+                    ls_bit64 na = ls_plat_load64:(rec + 24);
+                    h_ff = h_ff ^ (na & 255);
+                    h_ff = h_ff * 1099511628211;
+                    ls_bit64 ak = 0;
+                    loop (; ak < 4 ; ak = ak + 1 ;0;) {
+                        ls_bit64 opb = rec + ((6 + ak * 10) * 8);
+                        ls_bit64 okd = ls_plat_load64:(opb + 0);
+                        ls_bit64 oim = ls_plat_load64:(opb + 8);
+                        h_ff = h_ff ^ (okd & 255);
+                        h_ff = h_ff * 1099511628211;
+                        // imm 按 8 个字节混入（小端）
+                        ls_bit64 ib8 = 0;
+                        loop (; ib8 < 8 ; ib8 = ib8 + 1 ;0;) {
+                            ls_bit64 bb = (oim >> (ib8 * 8)) & 255;
+                            h_ff = h_ff ^ bb;
+                            h_ff = h_ff * 1099511628211;
+                        };
+                        ls_bit64 osl = ls_plat_load64:(opb + 24);
+                        ls_bit64 osp = ls_plat_load64:(opb + 16);
+                        ls_bit64 sb = 0;
+                        loop (; sb < osl ; sb = sb + 1 ;0;) {
+                            ls_bit64 cbs = ls_plat_load1:(osp + sb);
+                            h_ff = h_ff ^ (cbs & 255);
+                            h_ff = h_ff * 1099511628211;
+                        };
+                        // base/index/scale/disp（各 8 字节）
+                        ls_bit64 mv = ls_plat_load64:(opb + 32);
+                        ls_bit64 mv8 = 0;
+                        loop (; mv8 < 8 ; mv8 = mv8 + 1 ;0;) {
+                            ls_bit64 b2 = (mv >> (mv8 * 8)) & 255;
+                            h_ff = h_ff ^ b2;
+                            h_ff = h_ff * 1099511628211;
+                        };
+                        ls_bit64 mv2 = ls_plat_load64:(opb + 40);
+                        ls_bit64 mv9 = 0;
+                        loop (; mv9 < 8 ; mv9 = mv9 + 1 ;0;) {
+                            ls_bit64 b3 = (mv2 >> (mv9 * 8)) & 255;
+                            h_ff = h_ff ^ b3;
+                            h_ff = h_ff * 1099511628211;
+                        };
+                        ls_bit64 mv3 = ls_plat_load64:(opb + 48);
+                        ls_bit64 mv10 = 0;
+                        loop (; mv10 < 8 ; mv10 = mv10 + 1 ;0;) {
+                            ls_bit64 b4 = (mv3 >> (mv10 * 8)) & 255;
+                            h_ff = h_ff ^ b4;
+                            h_ff = h_ff * 1099511628211;
+                        };
+                        ls_bit64 mv4 = ls_plat_load64:(opb + 56);
+                        ls_bit64 mv11 = 0;
+                        loop (; mv11 < 8 ; mv11 = mv11 + 1 ;0;) {
+                            ls_bit64 b5 = (mv4 >> (mv11 * 8)) & 255;
+                            h_ff = h_ff ^ b5;
+                            h_ff = h_ff * 1099511628211;
+                        };
+                        ls_bit64 orl = ls_plat_load64:(opb + 72);
+                        ls_bit64 orp = ls_plat_load64:(opb + 64);
+                        ls_bit64 rb = 0;
+                        loop (; rb < orl ; rb = rb + 1 ;0;) {
+                            ls_bit64 cbr = ls_plat_load1:(orp + rb);
+                            h_ff = h_ff ^ (cbr & 255);
+                            h_ff = h_ff * 1099511628211;
+                        };
+                    };
+                };
+                or (h_ff == 0) { h_ff = 0 - 1; };
+            };
         };
         bharr[fid_ff] = h_ff;
         return 0;
@@ -7153,3 +7246,4 @@ open ls_bit64 ir_run:(ls_bit64)argc,argv:(ls_bit64)argv{
     return 0;
 
 }
+

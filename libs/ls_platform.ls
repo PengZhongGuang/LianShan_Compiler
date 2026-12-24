@@ -284,3 +284,7 @@ extern ls_bit64 ls_plat_getenv:(ls_bit64)name;
 extern ls_bit64 ls_plat_realpath:(ls_bit64)path, outbuf:(ls_bit64)outbuf;
 extern ls_bit64 ls_plat_spawn:(ls_bit64)path, argv:(ls_bit64)argv, envp:(ls_bit64)envp;
 extern ls_bit64 ls_plat_waitpid:(ls_bit64)pid, status:(ls_bit64)status, opts:(ls_bit64)opts;
+// ★ 2026-12-23（定案 E/F）：pipe(2) 封装 —— fds[2] 传 ls_bit64 数组首址
+//   成功返 0（fds[0]/fds[1] 各是 4 字节 int），失败返负数。
+//   Darwin 的 pipe syscall 把 fd0 放 %eax、fd1 放 %edx（libc 的 __pipe 也这么读）。
+extern ls_bit64 ls_plat_pipe:(ls_bit64)fds;

@@ -69,6 +69,12 @@ extern ls_bit64  ls_exit:(ls_bit64)code;
 
 extern ls_bit64  ls_dup:(ls_bit64)fd;
 extern ls_bit64  ls_dup2:(ls_bit64)oldfd,newfd:(ls_bit64)newfd;
+extern ls_bit64  ls_plat_write:(ls_bit64)fd, buf:(ls_bit64)buf, n:(ls_bit64)n;
+extern ls_bit64  ls_plat_pipe:(ls_bit64)fds;
+extern ls_bit64  ls_plat_close:(ls_bit64)fd;
+extern ls_bit64  ls_plat_loadu32:(ls_bit64)p;
+extern ls_bit64  ls_plat_store64:(ls_bit64)p,(ls_bit64)v;
+
 
 // ===== 字面量/字节辅助 =====
 // 字符串字面量直传 ls_bit8* 形参
@@ -314,7 +320,7 @@ ls_bit64  print_err_hint:(ls_bit64)p,n:(ls_bit64)n{
 
 // ★ 2026-12-20（对齐 C 版 main.c:931-953）：有汇编伪函数时，把 asm_prog 序列化到
 //   libls_platform.json（工程根目录 = cwd），交给 LAS 编码。无汇编函数则不产文件。
-ls_bit64  emit_asm_json:(IrBuilder *)ib,mod_ptr:(ls_bit64)mod_ptr,mod_len:(ls_bit64)mod_len{
+ls_bit64  emit_asm_lsa_file:(IrBuilder *)ib,mod_ptr:(ls_bit64)mod_ptr,mod_len:(ls_bit64)mod_len,out_path:(ls_bit64)out_path{
     IrFuncSoA *fs = ib.funcs;
     ls_bit64 n_total = fs.n_funcs;
     ls_bit64 *app[] = fs.asm_prog_ptr;
@@ -322,15 +328,10 @@ ls_bit64  emit_asm_json:(IrBuilder *)ib,mod_ptr:(ls_bit64)mod_ptr,mod_len:(ls_bi
     ls_bit64 *fnp[] = fs.name_ptr;
     ls_bit64 *fnl[] = fs.name_len;
     ls_bit64 *bhp[] = fs.body_hash;
-    ls_bit64 arch_s = as_lit:"x86_64";
-    ls_bit64 os_s = as_lit:"macos";
-    ls_bit64 jp = as_lit:"libls_platform.json";
-    // module 名：取主模块名（mod_len>0 时）否则空串
     ls_bit64 ms = as_lit:"";
     ls_bit64 mptr = ms;
     ls_bit64 mlen = 0;
     or (mod_len > 0) { mptr = mod_ptr; mlen = mod_len; };
-    // 给 as_emit_json 的 module 是 NUL 结尾串；这里把 module 名拷到临时 NUL 缓冲
     ls_bit64 mbuf = ls_alloc:256;
     ls_bit64 i = 0;
     loop (; i < mlen && i < 250 ; i = i + 1 ;0;) {
@@ -338,11 +339,11 @@ ls_bit64  emit_asm_json:(IrBuilder *)ib,mod_ptr:(ls_bit64)mod_ptr,mod_len:(ls_bi
         ls_plat_store1:(mbuf + i),v:(ch & 255);
     };
     ls_plat_store1:(mbuf + i),v:0;
-    ls_bit64 rc = as_emit_json:app,apn:apn,fnp:fnp,fnl:fnl,bhp:bhp,n_total:n_total,arch:arch_s,os:os_s,module_name:mbuf,out_path:jp;
-    return rc;
+    return as_emit_lsa:app,apn:apn,fnp:fnp,fnl:fnl,n_total:n_total,module_name:mbuf,out_path:out_path,bhp:bhp,out_fd:0;
 }
 
 ls_bit64  main_compile:(ls_bit64)input,input_len:(ls_bit64)input_len,output:(ls_bit64)output,emit_asm_only:(ls_bit64)emit_asm_only,emit_obj_only:(ls_bit64)emit_obj_only,dump_ast:(ls_bit64)dump_ast,dump_tokens:(ls_bit64)dump_tokens,dump_sema_flag:(ls_bit64)dump_sema_flag,envp:(ls_bit64)envp,opts:(CompileOptions *)opts{
+    // 优化 #4：契约开关经 CompileOptions 结构体传入（原散装全局 g_ctr_* 已删）
     // 优化 #4：契约开关经 CompileOptions 结构体传入（原散装全局 g_ctr_* 已删）
     ls_bit64_symbol fd = ls_open:input,flags:0,mode:0;
     or (fd < 0) {
@@ -641,10 +642,11 @@ ls_bit64  main_compile:(ls_bit64)input,input_len:(ls_bit64)input_len,output:(ls_
         Codegen *cg = ls_codegen_create:sfd_x15727,emit_comments:1;
         ls_codegen_all:cg,ib:ib;
         ls_close:sfd_x15727;
-        // ★ 2026-12-20（对齐 C 版）：有汇编伪函数 → 写 libls_platform.json
+        // ★ 2026-12-23（定案 B）：有汇编伪函数 → 写 .lsa 文件（与 -o 同路径，后缀 .lsa）
         ls_bit64 _mp1 = get_ast_name_ptr:p,id:ast_id;
         ls_bit64 _ml1 = get_ast_name_len:p,id:ast_id;
-        ls_bit64 _jrc1 = emit_asm_json:ib,mod_ptr:_mp1,mod_len:_ml1;
+        ls_bit64 _lsa1 = lsa_path_of:output;
+        ls_bit64 _jrc1 = emit_asm_lsa_file:ib,mod_ptr:_mp1,mod_len:_ml1,out_path:_lsa1;
         return 0;
     };
 
@@ -666,13 +668,33 @@ ls_bit64  main_compile:(ls_bit64)input,input_len:(ls_bit64)input_len,output:(ls_
     Codegen *cg_x15750 = ls_codegen_create:asm_fd,emit_comments:1;
     ls_codegen_all:cg_x15750,ib:ib;
     ls_close:asm_fd;
-    // ★ 2026-12-20（对齐 C 版）：有汇编伪函数 → 写 libls_platform.json
+    // ★ 2026-12-23（定案 E/F）：有汇编伪函数 → 不落 .lsa 文件，pipe 喂 LSA（LSA - -o obj）
     ls_bit64 _mp2 = get_ast_name_ptr:p,id:ast_id;
     ls_bit64 _ml2 = get_ast_name_len:p,id:ast_id;
-    ls_bit64 _jrc2 = emit_asm_json:ib,mod_ptr:_mp2,mod_len:_ml2;
+
+    // 有汇编函数？→ LSA 吃（pipe，stdin）
+    IrFuncSoA *fs_l = ib.funcs;
+    ls_bit64 n_asm_l = 0;
+    ls_bit64 fi_l = 0;
+    ls_bit64 *app_l[] = fs_l.asm_prog_ptr;
+    loop (; fi_l < fs_l.n_funcs ; fi_l = fi_l + 1 ;0;) {
+        or (app_l[fi_l] != 0) { n_asm_l = n_asm_l + 1; };
+    };
 
     or (emit_obj_only == 1) {
+        or (n_asm_l > 0) {
+            ls_bit64 lsp = ls_lsa_path:;
+            ls_bit64 rc_p = run_lsa_pipe:output,envp:envp,lsa_path:lsp,ib:ib,mod_ptr:_mp2,mod_len:_ml2;
+            return rc_p;
+        };
         return run_clang_assemble:tmp_asm,obj_path:output,envp:envp;
+    };
+
+    or (n_asm_l > 0) {
+        ls_bit64 lsp2 = ls_lsa_path:;
+        ls_bit64 rc1b = run_lsa_pipe:tmp_obj,envp:envp,lsa_path:lsp2,ib:ib,mod_ptr:_mp2,mod_len:_ml2;
+        or (rc1b != 0) { return 1; };
+        return run_clang_link:tmp_obj,out_path:output,envp:envp;
     };
 
     ls_bit64 rc1 = run_clang_assemble:tmp_asm,obj_path:tmp_obj,envp:envp;
@@ -683,6 +705,126 @@ ls_bit64  main_compile:(ls_bit64)input,input_len:(ls_bit64)input_len,output:(ls_
 // ============================================================
 // S7.3: 编译流程（写 .s → clang -c → ld）
 // ============================================================
+
+// ============================================================
+// ★ 2026-12-23（定案 B/F/J）：编译器侧 .lsa 出口 + fork/pipe 调 LSA
+// ============================================================
+
+// 找 LSA 可执行：优先 环境变量没做，用约定路径（同目录 ./LSA 或 PATH 下 /usr/local/bin/LSA）
+ls_bit64  ls_lsa_path:(){
+    return lit_ptr:"/Users/zihua/Desktop/LianShan_Compiler/LSA";
+}
+
+// 有汇编伪函数时：
+//   - 直接 fork+pipe 喂 LSA：LSA - -o obj_path（第二种吃法：stdin）
+//   - 或先落 .lsa 文件（out_lsa_path 非 0）
+ls_bit64  emit_asm_lsa:(IrBuilder *)ib,mod_ptr:(ls_bit64)mod_ptr,mod_len:(ls_bit64)mod_len,out_fd:(ls_bit64)out_fd{
+    IrFuncSoA *fs = ib.funcs;
+    ls_bit64 n_total = fs.n_funcs;
+    ls_bit64 *app[] = fs.asm_prog_ptr;
+    ls_bit64 *apn[] = fs.asm_prog_n;
+    ls_bit64 *fnp[] = fs.name_ptr;
+    ls_bit64 *fnl[] = fs.name_len;
+    ls_bit64 *bhp[] = fs.body_hash;
+    ls_bit64 ms = as_lit:"";
+    ls_bit64 mptr = ms;
+    ls_bit64 mlen = 0;
+    or (mod_len > 0) { mptr = mod_ptr; mlen = mod_len; };
+    // module 名要 NUL 结尾
+    ls_bit64 mbuf = ls_alloc:256;
+    ls_bit64 i = 0;
+    loop (; i < mlen && i < 250 ; i = i + 1 ;0;) {
+        ls_bit64 ch = ls_plat_load1:(mptr + i);
+        ls_plat_store1:(mbuf + i),v:(ch & 255);
+    };
+    ls_plat_store1:(mbuf + i),v:0;
+    // ★ 2026-12-23（定案 E/F）：写给定 fd（管道写端）；out_fd=0 → 写 stdout(fd 1)
+    return as_emit_lsa:app,apn:apn,fnp:fnp,fnl:fnl,n_total:n_total,module_name:mbuf,out_path:0,bhp:bhp,out_fd:out_fd;
+}
+
+// ★ 2026-12-23：-S 模式下 output 的 .lsa 路径（output 去掉 .s / 换 .lsa）
+ls_bit64  lsa_path_of:(ls_bit64)output{
+    ls_bit64 n = ls_strlen:output;
+    ls_bit64 nb = ls_alloc:(n + 16);
+    ls_bit64 i = 0;
+    loop (; i < n ; i = i + 1 ;0;) {
+        ls_bit64 ch = ls_plat_load1:(output + i);
+        ls_plat_store1:(nb + i),v:(ch & 255);
+    };
+    // 若末尾是 .s / .o / .out，去掉 4 字节
+    or (n >= 2) {
+        ls_bit64 c1 = ls_plat_load1:(output + n - 2);
+        ls_bit64 c2 = ls_plat_load1:(output + n - 1);
+        or (c1 == 46 && (c2 == 115 || c2 == 111)) { i = n - 2; };
+    };
+    ls_plat_store1:(nb + i),v:46;
+    ls_plat_store1:(nb + i + 1),v:108;
+    ls_plat_store1:(nb + i + 2),v:115;
+    ls_plat_store1:(nb + i + 3),v:97;
+    ls_plat_store1:(nb + i + 4),v:0;
+    return nb;
+}
+
+// ★ 2026-12-23（定案 E/F）：真·pipe 喂 LSA（LSA - -o obj / stdin 读法）
+//   ① ls_plat_pipe(fds) 建管道
+//   ② fork：
+//      - 子进程：close(写端)；ls_dup2(读端 → 0)；close(读端)；execve(LSA, [lsa, "-", "-o", obj])
+//      - 父进程：close(读端)；把 .lsa 文本写写端（emit_asm_lsa(..., out_fd=写端)）；close(写端)；waitpid
+//   ★ 2026-12-23 17:xx 平台层新增 ls_plat_pipe（.s）：Darwin 的 pipe syscall 42 是
+//     「fd0 in %eax、fd1 in %edx」，libc 的 __pipe 也这么读（先前误判为「返回 3 不写数组」）。
+ls_bit64  run_lsa_pipe:(ls_bit64)obj_path,envp:(ls_bit64)envp,lsa_path:(ls_bit64)lsa_path,ib:(IrBuilder *)ib,mod_ptr:(ls_bit64)mod_ptr,mod_len:(ls_bit64)mod_len{
+    ls_bit64 fds = ls_alloc:16;
+    ls_plat_store64:fds, v:0;
+    ls_plat_store64:(fds + 8), v:0;
+    ls_bit64 prc = ls_plat_pipe:fds;
+    or (prc != 0) { return 1; };
+    // fds[0]/fds[1] 各是 4 字节 int（ls_plat_pipe 只写 movl）
+    ls_bit64 rd = ls_plat_loadu32:fds;
+    ls_bit64 wr = ls_plat_loadu32:(fds + 4);
+
+    ls_bit64 argv_buf = ls_alloc:(6 * 8);
+    ls_bit64 *argv_arr[] = argv_buf;
+    argv_arr[0] = lsa_path;
+    argv_arr[1] = lit_ptr:"-";
+    argv_arr[2] = "-o";
+    argv_arr[3] = obj_path;
+    argv_arr[4] = 0;
+
+    ls_bit64 envp_buf = ls_alloc:(3 * 8);
+    ls_bit64 *ep[] = envp_buf;
+    ep[0] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin";
+    ep[1] = "HOME=/tmp";
+    ep[2] = 0;
+
+    ls_bit64 pid = ls_fork:;
+    or (pid == 0) {
+        // 子进程：stdin ← 管道读端
+        ls_plat_close:wr;
+        ls_dup2:rd,newfd:0;
+        ls_plat_close:rd;
+        ls_execve:lsa_path,argv:argv_buf,envp:envp_buf;
+        ls_exit:127;
+    };
+    or (pid > 0) {
+        ls_plat_close:rd;
+        // 父进程：把 .lsa 文本写进管道写端（不落文件）
+        ls_bit64 _jrcx = emit_asm_lsa:ib,mod_ptr:mod_ptr,mod_len:mod_len,out_fd:wr;
+        ls_plat_close:wr;
+        ls_bit64 status_m = ls_alloc:8;
+        ls_bit64 *st[] = status_m;
+        st[0] = 0;
+        ls_waitpid:pid,status:status_m,options:0;
+        ls_bit64 status = st[0];
+        ls_bit64 sig = status & 0x7F;
+        ls_bit64 code = (status >> 8) & 0xFF;
+        or (sig != 0 || code != 0) { return 1; };
+        return 0;
+    };
+    // fork 失败：关两端
+    ls_plat_close:rd;
+    ls_plat_close:wr;
+    return 1;
+}
 
 // 汇编：clang -c asm_path -o obj_path
 ls_bit64  run_clang_assemble:(ls_bit64)asm_path,obj_path:(ls_bit64)obj_path,envp:(ls_bit64)envp{
