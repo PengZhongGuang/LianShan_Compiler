@@ -53,7 +53,7 @@ LianShan_Compiler/
 ├── build/                 构建产物（LSC → LSC1..4，.lsa，.o，start_*.o）
 ├── tests/                 回归测试（C 版同一套脚本驱动）
 │   ├── e2e/               端到端（run_tests.sh、or、multi_dir、cross_module、dup_symbol）
-│   ├── contract/          契约（REQUIRE/ENSURE）
+│   ├── contract/          契约（REQUIRE/ENSURE）尚未做深度测试。
 │   ├── protocol/          协议
 │   ├── platform/          平台层
 │   ├── unit/              单元
@@ -79,7 +79,7 @@ LianShan_Compiler/
 | `open` | 公开/导出 | 不加 `open` = 私有；`open ls_void f(){}` 是模块构造器 |
 | `or (cond) { }` | if | 判断；链尾必须有 `;` |
 | `of (cond) { } of (1) { };` | else / 互斥分支 | 与 `or` 配套 |
-| `loop (init; cond; step; ;) { }` | for / while | **四个分号固定**，`}` 后不能加 `;` |
+| `loop (init; cond; step; ;) { };` | for / while | **四个分号固定**，`}` 后面需要加 `;` |
 | `bitGroup` | struct | 单层字段上限 63 |
 | `bitSort` | enum | — |
 | `bitNickName` | typedef | — |
@@ -108,7 +108,7 @@ LianShan_Compiler/
 ### 2.3 指针铁律（编译期强制）
 
 1. `&` 后 `*` 数必须写满被取址指针的级数
-2. 同一地址只能有一个指针（`&x` 是**转移**，不是共享）
+2. 同一地址只能有一个指针（`&x` 是**转移**，不是共享），指针不能在赋予二级指针。
 3. `&` 必须在表达式首位（`*&p` 直接报错）
 4. 强转目标是指针时，源必须是地址来源
 
@@ -275,15 +275,15 @@ bash scripts/cmp_lsa_route.sh <file.ls> [workdir]
 
 ## 6. 与其它工程的关系（生态）
 
-| 工程 | 位置 | 关系 |
-|---|---|---|
-| 基础库 | `LianShan_BaseLibrary` | 提供 `libls_baselib.lslib` / `libls_platform.lslib` |
-| 平台层 | `LianShan_Platform` | 平台门面 + `ls_plat_*` 实现（汇编桥接） |
-| 汇编器 | `LianShan_Assembler`（LSA） | .lsa → .o |
-| 链接器 | `LianShan_Linker`（LSL） | .o → 可执行 |
-| 脚本 | `LianShan_Scripts`（LSS） | .lss 脚本执行器（本工程流水线入口） |
-| 自举版 | `LianShan_self_bootstrap` | 与本工程 `src/` 同一份源码 |
-| C 版 | `LianShan_GCC` | 根编译器 / 对拍基准 |
+| 工程 | 位置 | 关系 | 语言 |
+|---|---|---|---|
+| 基础库 | `LianShan_BaseLibrary` | 提供 `libls_baselib.lslib` / `libls_platform.lslib` | 连山语言 |
+| 平台层 | `LianShan_Platform` | 平台门面 + `ls_plat_*` 实现（汇编桥接） | 连山语言 |
+| 汇编器 | `LianShan_Assembler`（LSA） | .lsa → .o | 连山语言 |
+| 链接器 | `LianShan_Linker`（LSL） | .o → 可执行 | 连山语言 |
+| 脚本 | `LianShan_Scripts`（LSS） | .lss 脚本执行器（本工程流水线入口） | 连山语言 |
+| 自举版 | `LianShan_self_bootstrap` | 与本工程 `src/` 同一份源码 | 连山语言 |
+| C 版 | `LianShan_GCC` | 根编译器 / 对拍基准 | C、连山 |
 
 **三侧对齐标准**：要错都错、要对都对；失败 <10 个就继续推；三侧同样失败 = 测试文件问题，上报。
 

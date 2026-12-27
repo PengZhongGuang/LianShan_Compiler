@@ -5257,7 +5257,7 @@ ls_bit64 cond_text_buf:(Parser*)p,n:(ls_bit64)n,out:(ls_bit64)out,cap:(ls_bit64)
 }
 
 // 返回契约 return @(P);
-//   ★ 爸爸 2026-11-11 19:26 定：条件成立返回被检查值（谓词 lhs），不成立返回 0
+//   ★ 2026-11-11 19:26 定：条件成立返回被检查值（谓词 lhs），不成立返回 0
 ls_bit64_symbol build_return_contract_ir:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
     or (ast_id == 0) { return 0 - 1; };
     Parser *_pg = ib.p;
@@ -5891,7 +5891,7 @@ ls_bit64_symbol build_func:(IrBuilder*)ib,ast_id:(ls_bit64)ast_id{
 
 
 
-    // v3.1（2026-11-11 爸爸定）：@EnterMust / @OutputEnsures 声明方式整体删除，
+    // v3.1（2026-11-11 ）：@EnterMust / @OutputEnsures 声明方式整体删除，
     // 不再生成入口守卫变量 / 类型声明局部变量。
 
     // 函数体

@@ -12,7 +12,7 @@
 //   8. git 提交
 //
 // 用法：
-//   ./LSS MAIN_ls.lss            # 全流程
+//   ./bin/LSS ./MAIN_ls.lss            # 全流程
 //   ./LSS MAIN_ls.lss --no-git   # 跳过 git 提交
 //   ./LSS MAIN_ls.lss --dry      # 只打印要做什么
 //

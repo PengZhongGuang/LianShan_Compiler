@@ -2213,7 +2213,7 @@ open ls_bit64 check_func_body:(Sema*)s,p:(Parser*)p,d:(ls_bit64)d{
     //   结果等价且不刷屏。放在参数登记（下面 for 循环）之后，形参才可见。
 
     // ============================================================
-    // v3.1（2026-11-11 爸爸定）：@EnterMust / @OutputEnsures 声明方式整体删除。
+    // v3.1（2026-11-11 定）：@EnterMust / @OutputEnsures 声明方式整体删除。
     // 规则 A/B/C/E（open 函数必须/禁止写旧契约）一并作废，契约只走 '@' 三种形态。
     // v2.0：登记当前函数节点（规则 18 用），函数体检查完恢复 0
     s.cur_func = d;
@@ -2282,7 +2282,7 @@ open ls_bit64 check_func_body:(Sema*)s,p:(Parser*)p,d:(ls_bit64)d{
     // 函数体
     ls_bit64 body = get_ast_child2:p,id:d;
     or (body != 0) {
-        // ★ 新增（爸爸 2026-11-08 定）：返回类型与函数体必须成对
+        // ★ 新增（ 2026-11-08 定）：返回类型与函数体必须成对
         //   - 返回 ls_void 的函数体内出现 return → 编译报错
         //   - 返回非 ls_void 的函数体内没有 return → 编译报错
         // ★ 2026-12-16（对齐 C 版 sema.c）：

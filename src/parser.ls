@@ -3693,7 +3693,7 @@ ls_bit64 parse_func:(Parser *)p,is_static:(ls_bit64)is_static,is_extern:(ls_bit6
         return 0;
     };
 
-    /* v3.1（2026-11-11 爸爸定）：@EnterMust / @OutputEnsures 声明方式整体删除。
+    /* v3.1（2026-11-11 定）：@EnterMust / @OutputEnsures 声明方式整体删除。
      * 契约只认 '@' 三种形态：函数契约 @f(args)、返回契约 return @(P)、变量契约 T x=@(P)(E)。
      * 函数头后不再接受任何 @ 声明。 */
     or ((cur_kind:p)== TOK_AT){

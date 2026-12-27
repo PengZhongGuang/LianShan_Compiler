@@ -2699,7 +2699,7 @@ open ls_bit64  ls_codegen_all:(Codegen *)cg,ib:(IrBuilder *)ib{
             emit_str:cg,s_ptr:"    .ascii \"LSFINGERE\"\n",n:23;
         };
 
-    // ★ 2026-12-20（爸爸 11:37 决策 1）：__TEXT,__lsconfig 段 —— config 字符进二进制
+    // ★ 2026-12-20：__TEXT,__lsconfig 段 —— config 字符进二进制
     //   伪函数 FALSE_FUNC_ASSEMBLER_* 的 JSON 对象（config）不只落外部 json 文件：
     //   这里以「字符」形式编进二进制，程序运行时直接从自身读（不经外部文件）。
     //   段格式（小端，紧凑）：
