@@ -297,8 +297,10 @@ bash scripts/cmp_lsa_route.sh <file.ls> [workdir]
 （`main_ls_bin4` / `LSA` / `LSL` / `build/mods` / `libs` / `scripts/lss_err_fix.lss` 等）。
 放在 `LianShan_Compiler/bin/` 下这些都没有 → 自定位失败 → 报这个错。
 
+
 **正确用法**：
 ```bash
+//zihua是我的目录，还成你的就行，因为连山运行环境极端，对相对路径、绝对路径应用范围要求极严。目前为了适应平台无奈之举。
 cd /Users/zihua/Desktop/LianShan_Scripts
 ./LSS /Users/zihua/Desktop/LianShan_Compiler/MAIN_ls.lss
 ```
@@ -307,12 +309,12 @@ cd /Users/zihua/Desktop/LianShan_Scripts
 
 - `ls_arena_init()` 没调 → SIGBUS(139)
 - `}` 后面加 `;` → 报错行号会跳行
-- 超 11 个参数 → 静默丢参
-- 并发跑 make → 共用 `/tmp` 会假 FAIL，**必须串行**
+- 超 11 个参数 → 编译报错“超出范围”
+- 并发跑 make → 共用 `/tmp` 因为连山设计要求单进程单线程，在多线程环境下make会假 FAIL，**必须串行**
 - `make tmp` 依赖判断会漏编 → 直接 `make -B tmp`
 - `-o` 直链会拉旧 runtime/*.o 全套 → **一律 `-c` + clang 手工链**
-- `libtool -static` 打静态库（`ar` 会卡死）
-- `.lslib` 必须显式路径（`-l` 找不到）
+- `libtool -static` 打静态库（`ar` 进程会卡死）
+- `.lslib` 必须显式路径（`-l` 找不到，设计需求不是功能缺失，过渡阶段）
 - 收敛判据用 `scripts/cmp_exe_ignore_uuid.sh` 比 m3/m4（别用 bootstrap_check.py，硬编码偏移）
 
 ---
